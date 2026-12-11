@@ -1,0 +1,2681 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>V4 · 授课黑板（仅调色）</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#334155;
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  overscroll-behavior:none;touch-action:none;-ms-touch-action:none;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+button{font-family:inherit}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
+
+/* ============ 全屏纯黑板面：无边框、无木框、无粉笔槽 ============ */
+#board{position:fixed;inset:0;background:#000;overflow:hidden}
+#frame{position:absolute;inset:0;display:flex;flex-direction:column;padding:0;background:#000}
+#paper{position:relative;flex:1;min-height:0;overflow:hidden;border:0;border-radius:0;
+  background:#000;box-shadow:none}
+#paper canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ink{touch-action:none;-ms-touch-action:none;cursor:crosshair}
+#fx{pointer-events:none}
+/* 右下角贴边板擦 / 粉笔：希沃授课黑板的小装饰，橡皮模式时高亮 */
+#tray{position:absolute;right:16px;bottom:80px;z-index:7;pointer-events:none;
+  display:flex;align-items:flex-end;gap:7px;opacity:.48;transition:opacity .2s}
+body.erasing #tray{opacity:1}
+.chalkpiece{display:block;width:30px;height:6px;border-radius:3px;background:#fff;
+  transform:rotate(-9deg);box-shadow:0 1px 4px rgba(255,255,255,.3)}
+.chalkpiece.c2{width:22px;transform:rotate(7deg)}
+/* 板擦是写死在 HTML 里的 <svg> 元素：不是 background-image、不是 CSS 变量、
+   不是伪元素、不是内联图片、不是外链。只要页面能显示 DOM，它就一定在。
+   预览器过滤图片 / 重写 CSS 都不会把它抹掉。 */
+.eraserFace{display:block;box-sizing:border-box}
+.eraserFace svg{display:block;width:100%;height:100%}
+.minieraser{display:block;width:28px;height:44px}
+body.erasing .minieraser{transform:scale(1.12);transition:transform .18s}
+/* 板擦跟随图（内联 SVG）：CSS 默认 display:none。
+   只有指针真正进入板面 / 在板面按下才显示，点工具栏切换不会让它冒出来。 */
+#eraserGhost{position:fixed;z-index:24;width:44px;height:68px;pointer-events:none;
+  display:none;filter:drop-shadow(0 2px 7px rgba(0,0,0,.75))}
+/* 版本标记直接用 div 的 inline style 写死（见 HTML），
+   不依赖 CSS 规则、不依赖图片：白底黑字实心块，纯黑板上不可能看不见。 */
+#board.white #paper,#board.custom #paper{background:#000;box-shadow:none}
+
+/* 聚光灯 */
+#spot{position:absolute;inset:0;display:none;pointer-events:none;z-index:6;
+  background:radial-gradient(circle var(--r,190px) at var(--x,50%) var(--y,50%),
+    rgba(255,255,255,.055) 0,rgba(255,255,255,.055) 96%,rgba(0,0,0,.92) 100%)}
+#spot.on{display:block}
+
+/* ============ 悬浮工具栏 ============ */
+.dock{position:fixed;z-index:20;display:flex;align-items:center;gap:4px;
+  background:rgba(255,255,255,.97);border:1px solid rgba(255,255,255,.9);
+  border-radius:24px;padding:6px;box-shadow:0 8px 28px rgba(0,0,0,.55)}
+.dock.hide{display:none}
+#leftDock{left:0;bottom:10px;border-radius:0 24px 24px 0;padding-left:12px}
+#mainDock{left:50%;transform:translateX(-50%);bottom:10px;border-radius:26px;padding:6px 8px}
+#pageDock{right:0;bottom:10px;border-radius:24px 0 0 24px;padding-right:12px}
+.tbtn{width:42px;height:42px;border:none;background:transparent;border-radius:50%;
+  color:#5b6b7c;display:grid;place-items:center;cursor:pointer;transition:.14s;position:relative}
+.tbtn:hover{background:#f0f5fa;color:#1b9bff}
+.tbtn:active{transform:scale(.9)}
+.tbtn.on{background:#1b9bff;color:#fff;box-shadow:0 3px 10px rgba(27,155,255,.42)}
+.tbtn.on::after{content:"";position:absolute;bottom:-3px;width:5px;height:5px;border-radius:50%;background:#1b9bff}
+.tbtn.dim{opacity:.4}
+.tbtn.sm{width:36px;height:36px}
+.tbtn .ic{width:21px;height:21px}
+.vsep{width:1px;height:24px;background:#e3e9f0;margin:0 4px}
+.pageno{min-width:52px;text-align:center;font-size:12px;color:#475569;font-weight:600;
+  cursor:pointer;line-height:1.2;padding:4px 2px;border-radius:8px}
+.pageno:hover{background:#f0f5fa;color:#1b9bff}
+.pageno small{display:block;font-size:9px;color:#94a3b8;font-weight:400}
+#peek{position:fixed;left:0;bottom:24px;z-index:21;width:18px;height:46px;display:none;
+  background:rgba(255,255,255,.94);border-radius:0 12px 12px 0;color:#1b9bff;
+  box-shadow:3px 2px 12px rgba(0,0,0,.2);cursor:pointer;place-items:center;font-size:13px}
+#peek.on{display:grid}
+
+/* ============ 弹出面板 ============ */
+.panel{position:fixed;z-index:30;background:#fff;border-radius:16px;
+  box-shadow:0 12px 40px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.08);
+  padding:12px;display:none;animation:pop .16s ease-out}
+.panel.on{display:block}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.panel::after{content:"";position:absolute;bottom:-7px;width:14px;height:14px;
+  background:#fff;transform:rotate(45deg);box-shadow:3px 3px 8px rgba(15,35,30,.08)}
+#penPanel{left:50%;transform:translateX(-50%);bottom:70px;width:min(560px,calc(100vw - 24px))}
+#penPanel.on{animation:pops .16s ease-out}
+@keyframes pops{from{opacity:0;transform:translateX(-50%) translateY(8px)}to{opacity:1;transform:translateX(-50%)}}
+#penPanel::after{left:var(--tail,50%);margin-left:-7px}
+#morePanel{left:50%;transform:translateX(-50%);bottom:70px;width:min(620px,calc(100vw - 24px))}
+#morePanel.on{animation:pops .16s ease-out}
+#morePanel::after{left:var(--tail,50%);margin-left:-7px}
+#menuPanel{left:0;bottom:66px;width:232px;padding:8px;border-radius:0 16px 16px 16px}
+#menuPanel::after{left:20px}
+#pagePanel{right:0;bottom:66px;width:min(430px,calc(100vw - 24px));padding:12px;border-radius:16px 0 16px 16px}
+#pagePanel::after{right:26px;left:auto}
+@keyframes pops2{from{opacity:0;transform:translate(-50%,-48%)}to{opacity:1;transform:translate(-50%,-50%)}}
+#helpPanel::after{display:none}
+#helpPanel{left:50%;top:50%;transform:translate(-50%,-50%);width:min(430px,calc(100vw - 24px));max-height:76vh;overflow:auto}
+#helpPanel.on{animation:pops2 .16s ease-out}
+#shapeBar{left:50%;transform:translateX(-50%);bottom:70px;padding:8px 10px;display:none}
+#shapeBar.on{display:flex;animation:pops .16s ease-out}
+#shapeBar::after{left:50%;margin-left:-7px}
+
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.prow{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed #eef2f6}
+.prow:last-child{border-bottom:none}
+.plabel{font-size:11px;color:#94a3b8;font-weight:600;min-width:40px;flex:none}
+.pitem{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:48px;
+  padding:5px 4px;border-radius:10px;border:1px solid transparent;background:transparent;
+  color:#64748b;font-size:10px;cursor:pointer;white-space:nowrap}
+.pitem:hover{background:#f3f8fd;color:#1b9bff}
+.pitem.on{background:#e8f4ff;border-color:#a9d8ff;color:#0b82e0;font-weight:700}
+.pitem .ic{width:19px;height:19px}
+.hscroll{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;flex:1;padding:3px 3px}
+.hscroll::-webkit-scrollbar{display:none}
+.sw{width:23px;height:23px;border-radius:50%;border:2px solid #fff;
+  box-shadow:0 0 0 1px #d7e0e9;cursor:pointer;padding:0;flex:none;transition:.12s}
+.sw.on{box-shadow:0 0 0 2px #1b9bff;transform:scale(1.13)}
+input[type=color]{width:24px;height:24px;padding:0;border:none;background:transparent;cursor:pointer;flex:none}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #d7e0e9}
+.wdot{width:26px;height:26px;border-radius:50%;border:1px solid #e2e8f0;background:#fff;
+  display:grid;place-items:center;cursor:pointer;flex:none}
+.wdot i{display:block;border-radius:50%;background:#64748b}
+.wdot.on{border-color:#1b9bff;background:#e8f4ff;box-shadow:0 0 0 1px #1b9bff}
+.wdot.on i{background:#1b9bff}
+.mini{border:1px solid #e2e8f0;background:#f8fafc;color:#475569;border-radius:9px;
+  padding:5px 9px;font-size:11px;cursor:pointer;white-space:nowrap}
+.mini.on{background:#e8f4ff;border-color:#a9d8ff;color:#0b82e0;font-weight:700}
+.mini:active{transform:scale(.95)}
+input[type=range]{accent-color:#1b9bff;width:96px;height:20px}
+select{border:1px solid #e2e8f0;background:#f8fafc;border-radius:9px;padding:6px 8px;
+  font-size:12px;color:#475569;max-width:150px}
+.mrow{display:flex;align-items:center;gap:6px;padding:9px 10px;border-radius:10px;
+  cursor:pointer;color:#475569;font-size:13px}
+.mrow:hover{background:#f2f7fc;color:#1b9bff}
+.mrow .ic{width:18px;height:18px}
+.mrow small{margin-left:auto;color:#aab4c0;font-size:10px}
+.mdiv{height:1px;background:#eef2f6;margin:6px 4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:6px}
+.gitem{display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 4px;
+  border-radius:12px;background:#f8fafc;color:#64748b;font-size:11px;cursor:pointer;border:1px solid #eef2f6}
+.gitem:hover{background:#e8f4ff;color:#0b82e0;border-color:#a9d8ff}
+.gitem.on{background:#e8f4ff;color:#0b82e0;border-color:#a9d8ff;font-weight:700}
+.gitem .ic{width:24px;height:24px}
+.thumbs{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px;scrollbar-width:thin}
+.thumb{width:104px;flex:none;cursor:pointer;text-align:center}
+.thumb canvas{width:100px;height:64px;border-radius:7px;border:2px solid #e2e8f0;background:#000;display:block}
+.thumb.on canvas{border-color:#1b9bff;box-shadow:0 2px 8px rgba(27,155,255,.3)}
+.thumb span{font-size:10px;color:#94a3b8;display:block;margin-top:3px}
+.thumb .del{font-size:10px;color:#ef4444}
+.ptitle{font-size:13px;font-weight:700;color:#334155;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.ptitle .mini{margin-left:auto}
+.help h3{font-size:14px;margin:12px 0 4px;color:#1b9bff}
+.help p,.help li{font-size:12px;line-height:1.7;color:#64748b;margin:2px 0}
+.help ul{padding-left:18px;margin:4px 0}
+
+/* 文字输入 */
+#textInput{position:absolute;display:none;z-index:8;min-width:120px;max-width:80%;
+  padding:6px 8px;border:2px dashed #1b9bff;border-radius:6px;background:rgba(255,255,255,.1);
+  color:inherit;font-size:26px;line-height:1.35;outline:none;white-space:pre-wrap}
+
+/* 计时：仿希沃白板5「倒计时 / 计时器」面板 */
+#timer{position:fixed;right:16px;top:50%;transform:translateY(-50%);z-index:25;width:302px;
+  background:#fff;border-radius:12px;box-shadow:0 12px 38px rgba(0,0,0,.6);
+  display:none;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+#timer.on{display:block}
+#timer .th{height:36px;background:#ececec;color:#555;font-size:13px;font-weight:600;
+  padding:0 12px;cursor:move;display:flex;align-items:center;border-bottom:1px solid #e2e2e2}
+#timer .th b{margin-left:auto;font-weight:400;cursor:pointer;font-size:20px;line-height:1;
+  width:32px;height:32px;display:grid;place-items:center;border-radius:7px;color:#777}
+#timer .th b:active{background:#dcdcdc}
+#timer .tbody{padding:12px 14px 14px;text-align:center}
+#timer .ttabs{display:inline-flex;border:1px solid #dcdcdc;border-radius:5px;overflow:hidden;margin-bottom:12px}
+#timer .tt{border:none;background:#fff;color:#555;font-size:12px;font-weight:600;
+  min-width:66px;min-height:30px;cursor:pointer;padding:0 10px}
+#timer .tt+.tt{border-left:1px solid #dcdcdc}
+#timer .tt.on{background:#3fb54d;color:#fff}
+#timer .tdial{display:flex;justify-content:center;align-items:center;gap:3px;margin:2px 0 6px}
+#timer .tnum{display:flex;flex-direction:column;align-items:center;gap:5px}
+#timer .tstep{width:40px;height:28px;border:1px solid #e0e0e0;border-radius:15px;
+  background:#fff;color:#888;font-size:16px;line-height:1;cursor:pointer;
+  display:grid;place-items:center;padding:0}
+#timer .tstep:active{background:#eef7ef;border-color:#3fb54d;color:#3fb54d}
+#timer .tbox{width:52px;height:64px;background:#f5f5f5;border-radius:4px;display:grid;
+  place-items:center;font-size:40px;font-weight:500;color:#333;
+  font-variant-numeric:tabular-nums;line-height:1}
+#timer .tcolon{font-size:34px;color:#555;padding:0 2px;align-self:center;margin-top:6px}
+#timer .tunit{font-size:11px;color:#999;align-self:center;margin:22px 1px 0}
+#timer .tclock{display:none;font-size:34px;font-weight:500;color:#333;
+  font-variant-numeric:tabular-nums;letter-spacing:1px;padding:20px 0 26px}
+#timer.up .tdial{display:none}
+#timer.up .tclock{display:block}
+#timer .tstatus{height:18px;font-size:12px;color:#3fb54d;font-weight:600;margin-top:2px}
+#timer.done .tstatus{color:#ef4444}
+#timer.done .tbox{background:#fff1f1;color:#ef4444}
+#timer .tbar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:10px}
+#timer .tside{border:none;background:transparent;color:#888;font-size:12px;min-height:40px;
+  min-width:70px;cursor:pointer;border-radius:8px;display:flex;align-items:center;
+  justify-content:center;gap:5px;padding:0 4px}
+#timer .tside svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round;flex:none}
+#timer .tside:active{background:#f2f2f2}
+#timer .tplay{width:56px;height:56px;border-radius:50%;border:2px solid #fff;
+  background:#3fb54d;color:#fff;cursor:pointer;flex:none;
+  box-shadow:0 3px 12px rgba(63,181,77,.45);display:grid;place-items:center;padding:0}
+#timer .tplay:active{transform:scale(.94)}
+#timer .tplay svg{width:22px;height:22px;display:none}
+#timer .tplay .ply{display:block}
+#timer .tplay.pause .ply{display:none}
+#timer .tplay.pause .pau{display:block}
+#timer.fsHidden{display:none!important}
+
+/* 全屏倒计时 */
+#tmScreen{position:fixed;inset:0;z-index:45;display:none;background:#000;
+  align-items:center;justify-content:center;flex-direction:column;gap:28px}
+#tmScreen.on{display:flex}
+#tmScreen .fsTime{color:#fff;font-size:min(24vw,220px);font-weight:600;
+  font-variant-numeric:tabular-nums;letter-spacing:4px;line-height:1}
+#tmScreen.warn .fsTime{color:#ffb020}
+#timer.warn .tbox{background:#fff6e6;color:#c47600}
+#tmScreen.done .fsTime{color:#ff6b6b;animation:tmBlink .7s infinite alternate}
+@keyframes tmBlink{from{opacity:1}to{opacity:.45}}
+
+/* 橡皮两档：点擦 / 圈擦，仅橡皮模式出现 */
+#eraserBar{position:fixed;z-index:29;left:50%;transform:translateX(-50%);bottom:82px;
+  display:none;gap:3px;background:#f4f6f8;border-radius:12px;padding:5px;
+  box-shadow:0 6px 20px rgba(0,0,0,.55)}
+#eraserBar.on{display:flex}
+#eraserBar .eb{border:none;background:transparent;color:#5b6472;font-size:13px;
+  min-width:62px;min-height:40px;border-radius:9px;cursor:pointer}
+#eraserBar .eb:hover{background:#e6eef7;color:#1b9bff}
+#eraserBar .eb.on{background:#1b9bff;color:#fff;font-weight:600}
+/* 选中对象操作条：仿希沃白板5 —— 贴在选中框下方的小工具条
+   第一行 置顶/克隆/组合/删除；第二行常驻 7 色直接点改色；
+   第三行点「样式」就地展开（线型 / 粗细 / 笔感），全程不跳到笔面板 */
+#selBar{position:fixed;z-index:30;display:none;flex-direction:column;align-items:stretch;gap:0;
+  background:#f4f6f8;border-radius:12px;padding:5px;
+  box-shadow:0 6px 20px rgba(0,0,0,.5);white-space:nowrap;
+  max-width:calc(100vw - 16px);pointer-events:none}
+#selBar.on{display:flex}
+#selBar .srow{display:flex;align-items:center;justify-content:center;gap:2px;flex-wrap:wrap}
+#selBar .sbtn{pointer-events:auto;border:none;background:transparent;color:#5b6472;
+  min-width:52px;min-height:44px;border-radius:9px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  font-size:11px;padding:4px 7px}
+#selBar .sbtn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round;flex:none}
+#selBar .sbtn:hover{background:#e6eef7;color:#1b9bff}
+#selBar .sbtn:active{transform:scale(.93)}
+#selBar .sbtn.danger:hover{background:#fff0f0;color:#ef4444}
+#selBar .sbtn.on{background:#e6f2ff;color:#1b9bff}
+#selBar .sclose{min-width:32px;font-size:18px}
+#selBar .sbtn.preset{color:#1b9bff;background:#e9f4ff}
+#selBar .sbtn.preset:hover{background:#d9ecff;color:#0b83e8}
+#selBar .sbtn.preset svg{fill:#1b9bff;stroke:#1b9bff}
+#selBar .lb{display:none}
+#selBar .crow{pointer-events:auto;margin-top:4px;padding-top:5px;
+  border-top:1px solid #dfe6ee;gap:4px}
+#selBar .slabel{font-size:11px;color:#8b95a3;font-weight:600;flex:none;padding:0 2px}
+#selBar .sws{display:flex;gap:5px;align-items:center}
+#selBar .sw{width:22px;height:22px;border-radius:50%;border:2px solid #fff;
+  box-shadow:0 0 0 1px #cfd9e3;cursor:pointer;padding:0;flex:none}
+#selBar .sw:active{transform:scale(.88)}
+#selBar .sw.on{box-shadow:0 0 0 2px #1b9bff}
+#selBar input[type=color]{width:24px;height:24px;padding:0;border:none;background:transparent;
+  cursor:pointer;pointer-events:auto;flex:none}
+#selBar input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+#selBar input[type=color]::-webkit-color-swatch{border:2px solid #fff;border-radius:50%;
+  box-shadow:0 0 0 1px #cfd9e3}
+#selBar .stylerow{pointer-events:auto;margin-top:4px;padding-top:5px;
+  border-top:1px solid #dfe6ee;gap:5px;display:none}
+#selBar .stylerow.on{display:flex}
+#selBar .chip{pointer-events:auto;border:1px solid #d9e2ec;background:#fff;color:#5b6472;
+  font-size:11px;min-height:28px;padding:3px 9px;border-radius:15px;cursor:pointer;flex:none}
+#selBar .chip:hover{border-color:#1b9bff;color:#1b9bff}
+#selBar .chip.on{background:#1b9bff;border-color:#1b9bff;color:#fff;font-weight:600}
+#selBar .vline{width:1px;height:18px;background:#d9e2ec;margin:0 3px;flex:none}
+
+/* toast */
+#toast{position:fixed;left:50%;top:24px;transform:translateX(-50%) translateY(-16px);z-index:50;
+  background:rgba(28,28,28,.94);color:#fff;font-size:12px;padding:9px 16px;border-radius:20px;
+  opacity:0;pointer-events:none;transition:.22s;max-width:86vw;text-align:center}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+@media (max-width:700px){
+  #frame{padding:0}
+  #tray{right:8px;bottom:118px;opacity:.45}
+  .chalkpiece{width:22px;height:5px}
+  .chalkpiece.c2{width:17px}
+  .minieraser{width:20px;height:31px}
+  .tbtn{width:36px;height:36px}
+  .tbtn .ic{width:19px;height:19px}
+  .vsep{margin:0 1px}
+  #leftDock{left:0;top:8px;bottom:auto;border-radius:0 20px 20px 0;padding-left:8px}
+  #leftDock .tbtn:nth-child(2),#leftDock .tbtn:nth-child(3){display:none}
+  #mainDock{bottom:10px;padding:5px;gap:1px}
+  #pageDock{right:0;bottom:60px;border-radius:20px 0 0 20px;padding-right:8px}
+  .pageno{min-width:42px;font-size:11px}
+  #penPanel,#morePanel,#shapeBar{bottom:106px}
+  #menuPanel{top:56px;bottom:auto;left:0}
+  #menuPanel::after{display:none}
+  #pagePanel{bottom:102px;right:0}
+  #peek{top:12px;bottom:auto}
+  #timer{right:8px;width:280px}
+  #timer .tbox{width:46px;height:58px;font-size:36px}
+  #timer .tstep{width:36px}
+  #tmScreen .fsTime{font-size:22vw}
+  #eraserBar{bottom:76px}
+  #eraserBar .eb{min-width:54px;min-height:38px;font-size:12px}
+  #selBar{padding:4px}
+  #selBar .sbtn{min-width:42px;min-height:40px;font-size:10px;padding:3px 4px}
+  #selBar .sbtn svg{width:16px;height:16px}
+  #selBar .sclose{min-width:26px}
+  #selBar .sw{width:20px;height:20px}
+  #selBar .crow,#selBar .stylerow{gap:3px}
+  #selBar .chip{min-height:26px;padding:2px 7px;font-size:10px}
+  #selBar .slabel{font-size:10px}
+  .panel{padding:9px}
+  .plabel{min-width:32px}
+  .pitem{min-width:42px;font-size:9px}
+}
+
+
+/* ================= 动效与细节优化（统一叠加层） ================= */
+:root{
+  --ease:cubic-bezier(.22,.9,.28,1);
+  --spring:cubic-bezier(.2,1.15,.32,1);
+}
+/* 系统开启「减少动态效果」时自动静态化，不影响任何功能 */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important;
+  }
+}
+
+/* --- 悬浮工具栏 --- */
+.dock{animation:dockFade .38s var(--ease) both}
+@keyframes dockFade{from{opacity:0}to{opacity:1}}
+.tbtn{transition:background .18s var(--ease),color .18s var(--ease),
+  transform .26s var(--spring),box-shadow .18s var(--ease),opacity .18s}
+.tbtn:hover{transform:translateY(-2px)}
+.tbtn:active{transform:scale(.88)}
+.tbtn .ic{transition:transform .22s var(--spring)}
+.tbtn:hover .ic{transform:scale(1.09)}
+.tbtn.on{animation:btnPop .32s var(--spring)}
+@keyframes btnPop{0%{transform:scale(.88)}58%{transform:scale(1.1)}100%{transform:scale(1)}}
+.tbtn.on::after{animation:dotIn .3s var(--spring)}
+@keyframes dotIn{from{transform:scale(0);opacity:0}to{transform:scale(1);opacity:1}}
+.pageno{transition:background .18s,color .18s}
+.vsep{transition:background .2s}
+
+/* --- 弹出面板：带回弹的入场 + 内容错落淡入 --- */
+#penPanel.on,#morePanel.on,#shapeBar.on{animation:popBottom .27s var(--spring) both}
+@keyframes popBottom{
+  0%{opacity:.5;transform:translateX(-50%) translateY(10px) scale(.955)}
+  62%{opacity:1;transform:translateX(-50%) translateY(-2px) scale(1.012)}
+  100%{opacity:1;transform:translateX(-50%)}}
+#menuPanel.on,#pagePanel.on{animation:popSide .27s var(--spring) both}
+@keyframes popSide{
+  0%{opacity:.5;transform:translateY(10px) scale(.955)}
+  62%{opacity:1;transform:translateY(-2px) scale(1.012)}
+  100%{opacity:1;transform:none}}
+#helpPanel.on{animation:popCenter .27s var(--spring) both}
+@keyframes popCenter{
+  0%{opacity:.5;transform:translate(-50%,-50%) scale(.95)}
+  62%{opacity:1;transform:translate(-50%,-50%) scale(1.014)}
+  100%{opacity:1;transform:translate(-50%,-50%)}}
+/* 只动 opacity / 模糊，不碰 transform，避免覆盖色块选中态的缩放 */
+.panel.on .pitem,.panel.on .gitem,.panel.on .mrow,.panel.on .sw,.panel.on .mini{
+  animation:itemIn .3s var(--ease) both;
+  animation-delay:calc(var(--i,0)*.018s)}
+@keyframes itemIn{from{opacity:0;filter:blur(2.5px)}to{opacity:1;filter:none}}
+
+/* --- 通用控件反馈 --- */
+.sw,.pitem,.gitem,.mini,.wdot,.mrow,.thumb{
+  transition:transform .22s var(--spring),background .18s,color .18s,
+    box-shadow .18s,border-color .18s}
+.pitem:hover,.gitem:hover{transform:translateY(-1px)}
+.mini:active{transform:scale(.93)}
+.thumb:hover{transform:translateY(-2px)}
+.thumb canvas{transition:border-color .2s,box-shadow .2s}
+
+/* --- toast：更柔和的弹簧滑入 + 连续消息轻弹 --- */
+#toast{transition:opacity .24s var(--ease),transform .36s var(--spring);
+  box-shadow:0 8px 26px rgba(0,0,0,.5)}
+#toast.bump{animation:toastBump .32s var(--spring)}
+@keyframes toastBump{
+  0%{transform:translateX(-50%) translateY(0) scale(1)}
+  45%{transform:translateX(-50%) translateY(-3px) scale(1.05)}
+  100%{transform:translateX(-50%) translateY(0) scale(1)}}
+
+/* --- 选中对象操作条 --- */
+#selBar{transition:left .14s var(--ease),top .14s var(--ease)}
+#selBar.on{animation:selIn .26s var(--spring) both}
+@keyframes selIn{
+  0%{opacity:0;transform:translateY(8px) scale(.94)}
+  64%{opacity:1;transform:translateY(-2px) scale(1.012)}
+  100%{opacity:1;transform:none}}
+#selBar .sbtn{transition:background .18s var(--ease),color .18s,transform .22s var(--spring)}
+#selBar .sw{position:relative;transition:transform .2s var(--spring),box-shadow .2s}
+#selBar .sw:hover{transform:scale(1.16)}
+#selBar .sw.ripple::after{content:"";position:absolute;inset:-4px;border-radius:50%;
+  border:2px solid #1b9bff;pointer-events:none;animation:ripple .44s ease-out forwards}
+@keyframes ripple{from{transform:scale(.7);opacity:.9}to{transform:scale(1.75);opacity:0}}
+#selBar .sbtn.preset svg{transition:transform .3s var(--spring)}
+#selBar .sbtn.preset:hover svg{transform:rotate(14deg) scale(1.12)}
+#selBar .sbtn.preset.flash svg{animation:starSpin .52s var(--spring)}
+@keyframes starSpin{0%{transform:rotate(0) scale(1)}50%{transform:rotate(180deg) scale(1.28)}100%{transform:rotate(360deg) scale(1)}}
+#selBar .chip{transition:background .2s var(--ease),color .2s,transform .22s var(--spring),border-color .2s}
+#selBar .chip:active{transform:scale(.92)}
+#selBar .chip.on{animation:chipPop .3s var(--spring)}
+@keyframes chipPop{0%{transform:scale(.9)}55%{transform:scale(1.07)}100%{transform:scale(1)}}
+
+/* --- 橡皮两档 + 板擦跟随 --- */
+#eraserBar.on{animation:eraserIn .26s var(--spring) both}
+@keyframes eraserIn{
+  0%{opacity:0;transform:translateX(-50%) translateY(8px) scale(.94)}
+  64%{opacity:1;transform:translateX(-50%) translateY(-2px) scale(1.012)}
+  100%{opacity:1;transform:translateX(-50%)}}
+#eraserBar .eb{transition:background .2s var(--ease),color .2s,transform .22s var(--spring)}
+#eraserBar .eb:active{transform:scale(.92)}
+#eraserBar .eb.on{animation:chipPop .3s var(--spring)}
+#eraserGhost{left:0;top:0;will-change:transform}
+
+/* --- 计时器 --- */
+#timer.on{animation:timerFade .26s var(--ease) both}
+@keyframes timerFade{from{opacity:0;filter:blur(5px)}to{opacity:1;filter:none}}
+#timer .tt{transition:background .2s var(--ease),color .2s}
+#timer .tstep{transition:background .18s,color .18s,transform .2s var(--spring)}
+#timer .tstep:active{transform:scale(.9)}
+#timer .tbox{transition:background .25s,color .25s}
+#timer .tbox.tick{animation:numTick .32s var(--spring)}
+@keyframes numTick{0%{transform:scale(1)}45%{transform:scale(1.075)}100%{transform:scale(1)}}
+#timer.warn .tbox{animation:warnBreath 1s ease-in-out infinite alternate}
+@keyframes warnBreath{
+  from{box-shadow:inset 0 0 0 0 rgba(255,176,32,0)}
+  to{box-shadow:inset 0 0 0 3px rgba(255,176,32,.3)}}
+#timer .tplay{transition:transform .24s var(--spring),box-shadow .24s var(--ease),background .2s}
+#timer .tplay:hover{transform:scale(1.07);box-shadow:0 5px 20px rgba(63,181,77,.62)}
+#timer .tside{transition:background .2s,color .2s}
+#tmScreen.on .fsTime{animation:fsIn .38s var(--spring) both}
+@keyframes fsIn{0%{opacity:0;transform:scale(.86)}100%{opacity:1;transform:scale(1)}}
+#tmScreen.warn .fsTime{animation:warnPulse 1s ease-in-out infinite alternate}
+@keyframes warnPulse{
+  from{text-shadow:0 0 0 rgba(255,176,32,0)}
+  to{text-shadow:0 0 30px rgba(255,176,32,.6)}}
+
+/* --- 翻页：画布轻微淡入，不改动笔迹像素 --- */
+#ink.pageIn{animation:pageIn .24s var(--ease)}
+@keyframes pageIn{from{opacity:.6}to{opacity:1}}
+
+/* done 状态优先级补回：确保「时间到」红闪不被入场动画覆盖 */
+#tmScreen.done .fsTime{animation:tmBlink .7s infinite alternate}
+
+/* 键盘 Tab 时给出清晰焦点，鼠标点击不显示 */
+button:focus-visible,input:focus-visible,select:focus-visible,[contenteditable]:focus-visible{
+  outline:2px solid #1b9bff;outline-offset:2px}
+
+
+
+
+/* ===== 希沃原版：选中笔迹后浮出的「色板 / 特效」面板 =====
+   白底圆角、绿色高亮页签、2×4 样张网格、右侧拼接克隆/删除 */
+#selBar{padding:0;background:transparent;box-shadow:none;border-radius:0;gap:6px;
+  max-width:none;align-items:flex-start;white-space:normal}
+#selBar *{pointer-events:auto}
+#selBar.on{display:flex}
+.fxTop{display:flex;align-items:flex-start;gap:7px}
+.fxMain{position:relative;width:272px;background:#fff;border-radius:14px 4px 4px 14px;
+  padding:0 10px 10px;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+.fxTabs{display:flex;align-items:stretch;gap:16px;height:44px;padding:0 6px;margin-bottom:2px}
+.fxtab{border:none;background:transparent;color:#78838f;font-size:15px;font-weight:500;
+  cursor:pointer;padding:0 3px;position:relative}
+.fxtab:hover{color:#3fb54d}
+.fxtab.on{color:#3fb54d;font-weight:700}
+.fxtab.on::after{content:"";position:absolute;left:0;right:0;bottom:1px;height:3px;
+  background:#3fb54d;border-radius:3px 3px 0 0}
+.fxGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.fxc{position:relative;height:54px;border:none;border-radius:7px;padding:0;cursor:pointer;
+  display:grid;place-items:center;overflow:hidden;background:#111;
+  transition:transform .2s var(--spring),box-shadow .2s}
+.fxc:hover{transform:translateY(-2px)}
+.fxc:active{transform:scale(.93)}
+.fxc.on{box-shadow:0 0 0 2px #3fb54d,0 0 0 4px rgba(63,181,77,.2)}
+.fxc canvas{width:100%;height:100%;display:block}
+.fxtick{position:absolute;right:5px;bottom:4px;width:16px;height:16px;border-radius:50%;
+  background:#3fb54d;color:#fff;font-size:11px;line-height:16px;text-align:center;display:none;
+  box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.fxc.on .fxtick{display:block}
+.fxc.fxCustom{background:conic-gradient(from 90deg,#ef4444,#fbbf24,#4ade80,#38bdf8,#818cf8,#f472b6,#ef4444);
+  color:#fff;font-size:22px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.fxc.fxCustom input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.fxclose{position:absolute;right:5px;top:5px;width:22px;height:22px;border:none;border-radius:50%;
+  background:transparent;color:#9aa5b1;font-size:17px;line-height:1;cursor:pointer}
+.fxclose:hover{background:#f0f3f6;color:#ef4444}
+.fxSide{background:#f2f4f7;border-radius:10px;padding:5px 4px;display:flex;flex-direction:column;
+  gap:2px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.fxsidebtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  min-width:62px;min-height:54px;border:none;border-radius:8px;background:transparent;
+  color:#5b6472;font-size:11px;cursor:pointer;transition:.18s var(--ease)}
+.fxsidebtn:hover{background:#e3eaf2;color:#1b9bff}
+.fxsidebtn:active{transform:scale(.93)}
+.fxsidebtn.danger:hover{background:#fff0f0;color:#ef4444}
+.fxsidebtn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+.fxsidebtn.on{background:#e6f2ff;color:#1b9bff}
+/* 旧控件收纳：功能不丢，但不出现在希沃界面里 */
+#selBar .srow.legacy,#selBar .srow.crow{display:none!important}
+#selBar .stylerow{background:#fff;border-radius:10px;padding:8px;margin-top:6px;
+  box-shadow:0 8px 24px rgba(0,0,0,.5);gap:5px}
+#selBar .stylerow.on{display:flex}
+@media (max-width:700px){
+  .fxMain{width:232px;padding:0 8px 8px}
+  .fxGrid{gap:5px}
+  .fxc{height:46px}
+  .fxTabs{height:40px;gap:12px}
+  .fxtab{font-size:14px}
+  .fxSide{padding:4px 3px}
+  .fxsidebtn{min-width:52px;min-height:46px;font-size:10px}
+  .fxsidebtn svg{width:17px;height:17px}
+}
+
+/* 高特异性覆盖：色板格必须是希沃原版的方形圆角块，不受旧圆形 .sw 影响 */
+#selBar #fxColor .fxc.sw{width:auto;height:54px;border:none;border-radius:7px;
+  box-shadow:none;transform:none;flex:none}
+#selBar #fxColor .fxc.sw:hover{transform:translateY(-2px)}
+#selBar #fxColor .fxc.sw:active{transform:scale(.93)}
+#selBar #fxColor .fxc.sw.on{box-shadow:0 0 0 2px #3fb54d,0 0 0 4px rgba(63,181,77,.2)}
+@media (max-width:700px){#selBar #fxColor .fxc.sw{height:46px}}
+
+/* 绿勾居中，与希沃原图一致 */
+#selBar #fxColor .fxtick{left:50%;top:50%;right:auto;bottom:auto;
+  transform:translate(-50%,-50%);width:18px;height:18px;line-height:18px;font-size:12px}
+
+
+/* ===== 独立「特效」弹窗（补回，不再降级） ===== */
+#stylePanel{left:50%;transform:translateX(-50%);bottom:70px;width:min(320px,calc(100vw - 24px))}
+#stylePanel.on{animation:pops .18s ease-out}
+#stylePanel::after{left:var(--tail,50%);margin-left:-7px}
+.spTabs{display:flex;gap:18px;justify-content:center;margin:2px 0 10px;
+  border-bottom:1px solid #eef1f4}
+.sptab{border:none;background:transparent;color:#78838f;font-size:14px;font-weight:600;
+  padding:4px 6px 9px;cursor:pointer;position:relative}
+.sptab:hover{color:#3fb54d}
+.sptab.on{color:#3fb54d}
+.sptab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;
+  background:#3fb54d;border-radius:3px}
+#stylePanel .fxGrid{gap:8px}
+#stylePanel .fxc{height:58px}
+#stylePanel .fxc.sw{height:58px}
+
+/* ===== 计时器加宽：数字、拨盘、按钮整体放大 ===== */
+#timer{width:440px}
+#timer .tbody{padding:14px 18px 16px}
+#timer .tt{min-width:88px;min-height:36px;font-size:14px}
+#timer .ttabs{margin-bottom:14px}
+#timer .tdial{gap:6px;margin:4px 0 8px}
+#timer .tstep{width:52px;height:34px;font-size:19px}
+#timer .tbox{width:66px;height:76px;font-size:50px}
+#timer .tcolon{font-size:42px;padding:0 4px}
+#timer .tunit{font-size:13px;margin:26px 2px 0}
+#timer .tclock{font-size:44px;padding:24px 0 30px}
+#timer .tside{min-width:86px;min-height:44px;font-size:13px}
+#timer .tside svg{width:17px;height:17px}
+#timer .tplay{width:64px;height:64px}
+#timer .tplay svg{width:26px;height:26px}
+#timer .tbar{margin-top:14px}
+#timer .tstatus{height:20px;font-size:13px}
+
+/* ===== 希沃原版行为：点「开始」后设置类按键向外飞出，不能再按；
+   「全屏」按键留在面板上随时可点（授课中投屏用），只有点「重置」才把飞走的按键叫回来 ===== */
+#timer .tstep,#timer .ttabs,#timer #tmFull,#timer #tmToggle,#timer #tmReset{
+  transition:transform .44s cubic-bezier(.34,1.35,.5,1),opacity .28s ease,
+             color .2s,background .2s,box-shadow .25s}
+#timer.running .tstep{opacity:0;pointer-events:none}
+#timer.running .tstep[data-i="0"],#timer.running .tstep[data-i="1"]{transform:translateX(-150px)}
+#timer.running .tstep[data-i="2"],#timer.running .tstep[data-i="3"]{transform:translateX(150px)}
+#timer.running .ttabs{transform:translateY(-96px);opacity:0;pointer-events:none}
+#timer.running #tmFull{transform:none;opacity:1;pointer-events:auto;
+  color:#3fb54d;font-weight:700;background:#eef8ef}
+#timer.running #tmFull svg{stroke:#3fb54d}
+#timer.running #tmToggle{transform:translateY(130px) scale(.55);opacity:0;pointer-events:none}
+#timer.running #tmReset{transform:scale(1.07);color:#3fb54d;font-weight:700}
+#timer.running #tmReset svg{stroke:#3fb54d}
+
+@media (max-width:700px){
+  #timer{width:min(400px,calc(100vw - 16px))}
+  #timer .tbody{padding:12px 10px 14px}
+  #timer .tbox{width:56px;height:64px;font-size:42px}
+  #timer .tstep{width:42px;height:30px;font-size:17px}
+  #timer .tcolon{font-size:34px}
+  #timer .tt{min-width:78px;min-height:32px;font-size:13px}
+  #timer .tside{min-width:72px}
+  #stylePanel{width:min(300px,calc(100vw - 20px));bottom:106px}
+  #stylePanel .fxc,#stylePanel .fxc.sw{height:50px}
+}
+
+
+/* 点特效后给板面一次轻微亮度脉冲，明确「已经变了」 */
+@keyframes fxPulse{0%{filter:brightness(1.45)}100%{filter:brightness(1)}}
+#ink.fxPulse{animation:fxPulse .28s ease-out}
+@media (prefers-reduced-motion:reduce){#ink.fxPulse{animation:none}}
+
+/* 弹窗内色块同样是希沃方形圆角块，不受笔面板的圆形 .sw 影响 */
+#stylePanel #spColor .fxc.sw{width:auto;height:58px;border:none;border-radius:7px;
+  box-shadow:none;transform:none;flex:none}
+#stylePanel #spColor .fxc.sw:hover{transform:translateY(-2px)}
+#stylePanel #spColor .fxc.sw:active{transform:scale(.93)}
+#stylePanel #spColor .fxc.sw.on{transform:none;
+  box-shadow:0 0 0 2px #3fb54d,0 0 0 4px rgba(63,181,77,.2)}
+@media (max-width:700px){#stylePanel #spColor .fxc.sw{height:50px}}
+
+
+/* ===== 希沃原版：框选后先出「样式」小条，点开才展开色板/特效菜单 ===== */
+#selBar:not(.open) .fxMain{display:none}
+#selBar:not(.open) .fxTop{justify-content:flex-end}
+#selBar .fxsidebtn.styleBtn.on{background:#e6f8e9;color:#3fb54d}
+#selBar .fxsidebtn.styleBtn.on svg{stroke:#3fb54d}
+/* 大面板展开时的入场动效 */
+#selBar.open .fxMain{animation:fxOpen .22s var(--spring) both}
+@keyframes fxOpen{from{opacity:0;transform:translateX(10px) scale(.96)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#selBar.open .fxMain{animation:none}}
+
+/* 希沃原版色板：8 个方形填充色块，纯黑块加白边便于在黑板上辨认 */
+#selBar #fxColor .fxc.sw,#stylePanel #spColor .fxc.sw{
+  width:auto;height:54px;border:none;border-radius:7px;box-shadow:none;
+  transform:none;flex:none;position:relative}
+#selBar #fxColor .fxc.sw:hover,#stylePanel #spColor .fxc.sw:hover{transform:translateY(-2px)}
+#selBar #fxColor .fxc.sw:active,#stylePanel #spColor .fxc.sw:active{transform:scale(.93)}
+#selBar #fxColor .fxc.sw.on,#stylePanel #spColor .fxc.sw.on{
+  transform:none;box-shadow:0 0 0 2px #3fb54d,0 0 0 4px rgba(63,181,77,.2)}
+#selBar #fxColor .fxc.sw[data-hex="#000000"],#stylePanel #spColor .fxc.sw[data-hex="#000000"]{
+  box-shadow:inset 0 0 0 1px #d8dde3}
+#selBar #fxColor .fxc.sw[data-hex="#000000"].on,#stylePanel #spColor .fxc.sw[data-hex="#000000"].on{
+  box-shadow:inset 0 0 0 1px #d8dde3,0 0 0 2px #3fb54d,0 0 0 4px rgba(63,181,77,.2)}
+#selBar #fxColor .fxtick,#stylePanel #spColor .fxtick{
+  left:50%;top:50%;right:auto;bottom:auto;transform:translate(-50%,-50%);
+  width:18px;height:18px;line-height:18px;font-size:12px;
+  background:#3fb54d;color:#fff;border-radius:50%;display:none;
+  box-shadow:0 1px 3px rgba(0,0,0,.4)}
+#selBar #fxColor .fxc.on .fxtick,#stylePanel #spColor .fxc.on .fxtick{display:block}
+/* 白色块上的绿勾仍清晰 */
+#stylePanel #spColor .fxc.sw{height:58px}
+@media (max-width:700px){
+  #selBar #fxColor .fxc.sw{height:46px}
+  #stylePanel #spColor .fxc.sw{height:50px}
+}
+
+/* 希沃原版「填充」：只在选中形状时出现，两个选项，不额外堆参数 */
+.fxFill{display:none;align-items:center;gap:6px;margin-top:10px;
+  padding-top:9px;border-top:1px solid #eef1f4}
+.fxFill.on{display:flex}
+.fxFill .fl{font-size:11px;color:#8b95a3;font-weight:600;flex:none}
+.fchip{border:1px solid #dfe6ee;background:#fff;color:#5b6472;font-size:11px;
+  min-height:28px;padding:0 10px;border-radius:14px;cursor:pointer;flex:1;
+  transition:transform .18s var(--spring),background .18s,color .18s}
+.fchip:hover{background:#eef7ef;color:#3fb54d}
+.fchip:active{transform:scale(.93)}
+.fchip.on{background:#3fb54d;border-color:#3fb54d;color:#fff;font-weight:600}
+
+
+/* ===== 收起：一条横向小条；展开：按钮竖排 + 面板在左，整体变竖向 ===== */
+#selBar:not(.open) .fxSide{flex-direction:row;align-items:center}
+#selBar:not(.open) .fxsidebtn{min-width:58px;min-height:46px}
+#selBar:not(.open) .fxTop{justify-content:flex-end}
+#selBar.open .fxSide{flex-direction:column}
+#selBar.open .fxMain{display:block;animation:fxSlideIn .3s var(--spring) both}
+@keyframes fxSlideIn{
+  0%{opacity:0;transform:translateX(18px) scale(.94)}
+  62%{opacity:1;transform:translateX(-3px) scale(1.012)}
+  100%{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#selBar.open .fxMain{animation:none}}
+/* 按钮从横排滑到竖排的 FLIP 动画由 JS 触发，这里只保证不闪 */
+#selBar .fxsidebtn{will-change:transform}
+
+/* ===== 希沃式「发光」：单键开关，颜色永远跟着色板 ===== */
+.fxGlow{display:flex;align-items:center;justify-content:center;margin-top:9px;
+  padding-top:9px;border-top:1px solid #eef1f4}
+.glowBtn{display:inline-flex;align-items:center;gap:5px;border:1px solid #dfe6ee;
+  background:#fff;color:#5b6472;font-size:11px;font-weight:600;
+  min-height:30px;padding:0 12px;border-radius:15px;cursor:pointer;
+  transition:transform .2s var(--spring),background .2s,color .2s,box-shadow .25s}
+.glowBtn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;flex:none}
+.glowBtn i{font-style:normal;font-size:10px;opacity:.75}
+.glowBtn:hover{background:#fff8e6;color:#d99a00;border-color:#f0d79a}
+.glowBtn:active{transform:scale(.93)}
+.glowBtn.on{background:#3fb54d;border-color:#3fb54d;color:#fff;
+  box-shadow:0 0 0 3px rgba(63,181,77,.18),0 0 14px rgba(63,181,77,.55)}
+.glowBtn.on i{opacity:1}
+.glowBtn.on svg{filter:drop-shadow(0 0 3px #fff)}
+@media (max-width:700px){.glowBtn{min-height:28px;font-size:10px}}
+
+
+/* ===== 修复「点样式后面板飞到上方」：
+   面板绝对挂在按钮条左侧、底部对齐；按钮条位置由锚点固定，展开/收起都不重算 ===== */
+.fxTop{position:relative;gap:0}
+#selBar.open .fxMain{
+  position:absolute;right:100%;top:0;bottom:auto;margin-right:7px;
+  display:block;pointer-events:auto;
+  animation:fxSlideIn .3s var(--spring) both}
+@media (prefers-reduced-motion:reduce){#selBar.open .fxMain{animation:none}}
+
+/* 色板 8 格点击涟漪（原隐藏色板已移除，动效挂到原版色块上） */
+#fxColor .fxc.sw.ripple::after,#spColor .fxc.sw.ripple::after{
+  content:"";position:absolute;inset:-4px;border-radius:9px;
+  border:2px solid #1b9bff;pointer-events:none;
+  animation:ripple .44s ease-out forwards}
+
+
+/* ===== 计时器：拉宽 + 不全屏也能看见「时间在流动」 ===== */
+#timer .tbody{padding:14px 18px 16px}
+#timer .tdial{gap:5px}
+#timer .tbox{width:60px;height:68px;font-size:44px}
+#timer .tstep{width:46px;height:30px}
+#timer .tt{min-width:76px}
+#timer .tcolon{font-size:38px}
+#timer .tflow{position:relative;height:7px;margin:9px 2px 3px;border-radius:7px;
+  background:#e9edf1;overflow:visible}
+#timer .tflow i{display:block;height:100%;width:100%;border-radius:7px;
+  background:linear-gradient(90deg,#3fb54d,#86dc63);
+  box-shadow:0 0 9px rgba(63,181,77,.55)}
+#timer.warn .tflow i{background:linear-gradient(90deg,#ffb020,#ff8a3d);
+  box-shadow:0 0 9px rgba(255,176,32,.65)}
+#timer.done .tflow i{background:#ef4444;box-shadow:0 0 9px rgba(239,68,68,.6)}
+#timer .tflow b{position:absolute;right:-4px;top:-4px;width:15px;height:15px;
+  border-radius:50%;background:#3fb54d;transform:scale(.62);opacity:.9}
+#timer.warn .tflow b{background:#ffb020}
+#timer.done .tflow b{background:#ef4444}
+#timer .tflow b.beat{animation:tmBeat .52s ease-out}
+@keyframes tmBeat{
+  0%{transform:scale(1.55);opacity:1;box-shadow:0 0 0 0 rgba(63,181,77,.6)}
+  100%{transform:scale(.62);opacity:.85;box-shadow:0 0 0 13px rgba(63,181,77,0)}}
+#timer .tbox.tick{animation:numTickLive .36s var(--spring)}
+@keyframes numTickLive{
+  0%{transform:scale(1);color:#333}
+  42%{transform:scale(1.1);color:#3fb54d}
+  100%{transform:scale(1)}}
+#timer.warn .tbox.tick{animation:numTickLive .36s var(--spring)}
+#timer.done .tbox.tick{animation:none}
+@media (max-width:700px){
+  #timer .tbody{padding:12px 12px 14px}
+  #timer .tflow{margin:8px 0 2px}
+}
+@media (prefers-reduced-motion:reduce){
+  #timer .tflow b.beat,#timer .tbox.tick{animation:none}
+}
+</style>
+</head>
+<body>
+
+<!-- 图标库 -->
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 11a3.5 3.5 0 0 1-.5 7H7z"/><path d="M12 12v5m-2-2 2 2 2-2"/></symbol>
+<symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 3l14 8-6.5 1.5L9 19 5 3z"/></symbol>
+<symbol id="i-marquee" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" stroke-dasharray="3 2"/><path d="M9 12h6" opacity=".55"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/><path d="M14 6l3 3"/></symbol>
+<symbol id="i-eraser" viewBox="0 0 24 24"><path d="M3 14.5 9.5 8a2 2 0 0 1 2.8 0l7 7a2 2 0 0 1 0 2.8L17 20H7l-4-4a1.1 1.1 0 0 1 0-1.5z"/><path d="M7 20h12"/><path d="m9 11 7 7"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -4)"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12" transform="translate(0 -4)"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M4 17l5-5 4 4 3-3 4 4"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .8-1.5 1.2-1.5 2.5M12 17h.01"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="1"/><path d="M9 18v3m6-3v3M6 21h12"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="5" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="19" cy="5" r="1"/><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="19" r="1"/><circle cx="12" cy="19" r="1"/><circle cx="19" cy="19" r="1"/></symbol>
+<symbol id="i-tian" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M12 3v18M3 12h18M3 3l18 18M21 3L3 21" stroke-dasharray="2 3"/></symbol>
+<symbol id="i-four" viewBox="0 0 24 24"><path d="M2 6h20M2 10h20M2 14h20M2 18h20"/><path d="M2 6v12M22 6v12" stroke-dasharray="2 2"/></symbol>
+<symbol id="i-shapes" viewBox="0 0 24 24"><rect x="3" y="3" width="9" height="9" rx="1"/><circle cx="16.5" cy="7.5" r="4.5"/><path d="M7.5 13l5 8h-10z"/></symbol>
+<symbol id="i-line" viewBox="0 0 24 24"><path d="M4 19L20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></symbol>
+<symbol id="i-rect" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/></symbol>
+<symbol id="i-circle" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7"/></symbol>
+<symbol id="i-tri" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 18L19 6M13 6h6v6"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></symbol>
+<symbol id="i-spot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></symbol>
+<symbol id="i-mag" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/></symbol>
+<symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></symbol>
+<symbol id="i-shot" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+<symbol id="i-chalk" viewBox="0 0 24 24"><path d="M6 18l10-13 3 2-9 12-4 1z"/><path d="M4 21h16"/></symbol>
+<symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8 8-6-6z"/><path d="M6 12c-2 2-2 6-2 8 3-1 6-2 8-5"/></symbol>
+<symbol id="i-marker" viewBox="0 0 24 24"><path d="M8 15l8-8 3 3-8 8H8z"/><path d="M5 20h14"/></symbol>
+<symbol id="i-laser" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M19 5l-3 3M8 16l-3 3"/></symbol>
+<symbol id="i-spray" viewBox="0 0 24 24"><path d="M7 8h7v12H7z"/><path d="M10 8V4h3v4M17 6h.01M20 9h.01M18 13h.01M20 17h.01"/></symbol>
+<symbol id="i-neon" viewBox="0 0 24 24"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z"/><path d="M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z"/></symbol>
+<symbol id="i-dash" viewBox="0 0 24 24"><path d="M3 12h4m3 0h4m3 0h4"/></symbol>
+<symbol id="i-fill" viewBox="0 0 24 24"><path d="M12 3l8 9H4z"/><path d="M5 17h14"/></symbol>
+<symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 15l12-12 6 6L9 21z"/><path d="M8 10l2 2m1-5l2 2m1-5l2 2"/></symbol>
+<symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M11 7l-5 13m7-13l5 13M6 20h12"/></symbol>
+<symbol id="i-func" viewBox="0 0 24 24"><path d="M3 19V5M3 19h18"/><path d="M5 16c4 0 4-9 8-9s3 6 7 6"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M17 10l4-2v8l-4-2"/></symbol>
+<symbol id="i-quiz" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/></symbol>
+<symbol id="i-lab" viewBox="0 0 24 24"><path d="M9 3h6M10 3v7L5 18a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3"/><path d="M7 15h10"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M10 5l-7 7 7 7M3 12h11a6 6 0 0 1 6 6"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+<symbol id="i-style" viewBox="0 0 24 24"><path d="M3 16c4-9 8 5 16-6"/><path d="M3 7h5M16 19h5"/><circle cx="12" cy="12" r="2"/></symbol>
+</svg>
+
+<div id="board" class="board">
+  <div id="frame">
+    <div id="paper">
+      <canvas id="bg"></canvas>
+      <canvas id="ink"></canvas>
+      <canvas id="fx"></canvas>
+      <div id="textInput" contenteditable="true" spellcheck="false"></div>
+    </div>
+    <div id="tray">
+      <i class="chalkpiece c1"></i><i class="chalkpiece c2"></i><i class="minieraser eraserFace"><svg viewBox="0 0 44 68" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="40" height="64" rx="10" fill="#f5f6f8" stroke="#c7ced6" stroke-width="1.6"/><rect x="15.5" y="24" width="4.6" height="20" rx="2.3" fill="#b6c0ca"/><rect x="23.9" y="24" width="4.6" height="20" rx="2.3" fill="#b6c0ca"/></svg></i>
+    </div>
+    <div id="spot"></div>
+  </div>
+</div>
+
+<div id="peek">›</div>
+
+<!-- 左下：菜单、最小化、云课件 -->
+<div class="dock" id="leftDock">
+  <button class="tbtn" id="btnMenu" title="菜单"><svg class="ic"><use href="#i-menu"/></svg></button>
+  <button class="tbtn" id="btnMin" title="最小化工具栏"><svg class="ic"><use href="#i-min"/></svg></button>
+  <button class="tbtn" id="btnCloud" title="云课件"><svg class="ic"><use href="#i-cloud"/></svg></button>
+</div>
+
+<!-- 中央：选择 / 笔 / 橡皮 / 撤销 / 更多 -->
+<div class="dock" id="mainDock">
+  <button class="tbtn" data-tool="select" title="选择：点对象选中并拖动，空白处拖出蓝框框选多个"><svg class="ic"><use href="#i-cursor"/></svg></button>
+  <button class="tbtn on" data-tool="pen" title="笔"><svg class="ic"><use href="#i-pen"/></svg></button>
+  <button class="tbtn" data-tool="eraser" title="橡皮擦（点擦 / 圈擦）"><svg class="ic"><use href="#i-eraser"/></svg></button>
+  <div class="vsep"></div>
+  <button class="tbtn" id="btnUndo" title="撤销 Ctrl+Z"><svg class="ic"><use href="#i-undo"/></svg></button>
+  <button class="tbtn" id="btnRedo" title="重做 Ctrl+Y"><svg class="ic"><use href="#i-redo"/></svg></button>
+  <button class="tbtn" id="btnStyle" title="样式：框选后点开色板 / 特效 / 填充；没选中时先调好后续笔迹"><svg class="ic"><use href="#i-style"/></svg></button>
+  <div class="vsep"></div>
+  <button class="tbtn" id="btnMore" title="更多"><svg class="ic"><use href="#i-more"/></svg></button>
+</div>
+
+<!-- 右下：翻页 -->
+<div class="dock" id="pageDock">
+  <button class="tbtn" id="btnPrev" title="上一页"><svg class="ic"><use href="#i-prev"/></svg></button>
+  <div class="pageno" id="pageNo">1 / 1<small>页码</small></div>
+  <button class="tbtn" id="btnNext" title="下一页"><svg class="ic"><use href="#i-next"/></svg></button>
+  <div class="vsep"></div>
+  <button class="tbtn" id="btnAdd" title="新建页"><svg class="ic"><use href="#i-add"/></svg></button>
+</div>
+
+<!-- 笔属性浮层 -->
+<div class="panel" id="penPanel">
+  <div class="prow"><span class="plabel">颜色</span>
+    <div class="hscroll" id="swatches"></div>
+  </div>
+</div>
+
+<!-- 形状条 -->
+<div class="panel row" id="shapeBar">
+  <span class="plabel">形状</span>
+  <div class="hscroll" id="shapeList"></div>
+  <button class="mini" id="btnShapeClose"><svg class="ic" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+</div>
+
+<!-- 更多工具 -->
+<div class="panel" id="morePanel">
+  <div class="grid" id="moreGrid"></div>
+</div>
+
+<!-- 菜单 -->
+<div class="panel" id="menuPanel">
+  <div class="mrow" id="mNew"><svg class="ic"><use href="#i-folder"/></svg>新建课件<small>Ctrl+N</small></div>
+  <div class="mrow" id="mImport"><svg class="ic"><use href="#i-image"/></svg>插入图片</div>
+  <div class="mrow" id="mSave"><svg class="ic"><use href="#i-save"/></svg>保存图片<small>当前页 PNG</small></div>
+  <div class="mdiv"></div>
+  <div class="mrow" id="mHelp"><svg class="ic"><use href="#i-help"/></svg>帮助</div>
+  <div class="mdiv"></div>
+  <div class="mrow" id="mBack"><svg class="ic"><use href="#i-back"/></svg>返回备课</div>
+</div>
+
+<!-- 页面缩略图 -->
+<div class="panel" id="pagePanel">
+  <div class="ptitle">页面 <button class="mini" id="pgAdd">＋ 新建页</button></div>
+  <div class="thumbs" id="thumbs"></div>
+</div>
+
+<!-- 帮助 -->
+<div class="panel help" id="helpPanel">
+  <div class="ptitle">使用帮助 <button class="mini" id="helpClose">关闭</button></div>
+  <h3>授课工具栏</h3>
+  <p>左下：菜单 / 最小化 / 云课件；中间：选择、笔、橡皮、撤销、重做、更多；右下：翻页、页码、新建页。</p>
+  <h3>板书与选择</h3>
+  <ul>
+    <li>点「笔」打开希沃原版 8 色 + 自定义取色；选中笔迹后在样式色板里直接改色。</li>
+    <li>笔迹按运笔速度与触控笔压感自动调粗细，起收笔带笔锋，书写平滑跟手。</li>
+    <li>「选择」一个工具搞定：点对象选中并拖动，空白处拖出蓝框一次选多个；Shift / Ctrl 点选可加选。</li>
+    <li>橡皮擦分点擦 / 圈擦两档：点擦拖过即擦净无残影，圈擦拖一圈擦整片；板擦默认隐藏，鼠标 / 触屏 / 笔进入板面才跟着指针走，系统光标仍是普通十字；擦除范围与板擦白面一致，不随笔粗细变化。</li>
+    <li>撤回 / 重做用中间工具栏的 ↶ ↷，或 Ctrl+Z / Ctrl+Y。</li>
+    <li>框选后先出现横向小条，点「样式」按钮会带着动画展开成竖向菜单；色板 8 色可改颜色，「发光」开关让笔迹带当前色柔光，光色跟着色板变；填充只对封闭形状生效。</li>
+    <li>倒计时默认 5 分钟；不全屏时拨盘实时倒数、下方进度条连续流动；最后 10 秒变橙、归零红闪提示；全屏只显示大号数字，点任意处或按 Esc 退出。</li>
+    <li>聚光灯拖动可移动光圈，滚轮可调光圈大小；「更多」还可插入形状、文字。</li>
+  </ul>
+  <h3>页面与导出</h3>
+  <ul>
+    <li>点页码查看缩略图；右下「＋」新建页，每页笔迹独立保存。</li>
+    <li>菜单 → 保存图片导出当前页 PNG（纯黑板底，不含工具栏）。</li>
+    <li>Ctrl+Z 撤销、Ctrl+Y 重做、Ctrl+N 新建课件。</li>
+  </ul>
+</div>
+
+<div id="timer">
+  <div class="th" id="timerHandle"><span>计时</span><b id="timerClose" title="关闭">×</b></div>
+  <div class="tbody">
+    <div class="ttabs">
+      <button class="tt on" id="tmTabDown">倒计时</button><button class="tt" id="tmTabUp">计时器</button>
+    </div>
+    <div class="tdial" id="timerT">
+      <div class="tnum"><button class="tstep" data-i="0">+</button><div class="tbox" data-d="0">0</div><button class="tstep minus" data-i="0">−</button></div>
+      <div class="tnum"><button class="tstep" data-i="1">+</button><div class="tbox" data-d="1">5</div><button class="tstep minus" data-i="1">−</button></div>
+      <div class="tunit">分</div><div class="tcolon">:</div>
+      <div class="tnum"><button class="tstep" data-i="2">+</button><div class="tbox" data-d="2">0</div><button class="tstep minus" data-i="2">−</button></div>
+      <div class="tnum"><button class="tstep" data-i="3">+</button><div class="tbox" data-d="3">0</div><button class="tstep minus" data-i="3">−</button></div>
+      <div class="tunit">秒</div>
+    </div>
+    <div class="tclock" id="tmClock">00:00:00</div>
+    <div class="tstatus" id="tmStatus"></div>
+    <div class="tflow"><i id="tmFill"></i><b id="tmBeat"></b></div>
+    <div class="tbar">
+      <button class="tside" id="tmFull"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>全屏</button>
+      <button class="tplay" id="tmToggle" title="开始 / 暂停">
+        <svg class="ply" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
+        <svg class="pau" viewBox="0 0 24 24"><rect x="7" y="5" width="3.5" height="14" rx="1" fill="currentColor"/><rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="currentColor"/></svg>
+      </button>
+      <button class="tside" id="tmReset"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 9"/><path d="M4 4v5h5"/></svg>重置</button>
+    </div>
+    <button id="tmClose" hidden>关闭</button>
+  </div>
+</div>
+<div id="tmScreen">
+  <div class="fsTime" id="tmScreenT">05:00</div>
+</div>
+
+<div id="eraserGhost" class="eraserFace"><svg viewBox="0 0 44 68" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="40" height="64" rx="10" fill="#f5f6f8" stroke="#c7ced6" stroke-width="1.6"/><rect x="15.5" y="24" width="4.6" height="20" rx="2.3" fill="#b6c0ca"/><rect x="23.9" y="24" width="4.6" height="20" rx="2.3" fill="#b6c0ca"/></svg></div>
+<div id="buildTag" style="position:fixed;right:12px;bottom:10px;z-index:60;pointer-events:none;background:#ffffff;color:#111111;border:2px solid #1b9bff;border-radius:8px;padding:6px 12px;font:700 14px/1.3 'PingFang SC','Microsoft YaHei',sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.6);white-space:nowrap">V4 已加载 · 板擦为内联SVG</div>
+
+<div id="eraserBar">
+  <button class="eb on" data-m="point">点擦</button>
+  <button class="eb" data-m="area">圈擦</button>
+</div>
+
+<div id="selBar">
+  <div class="fxTop">
+    <div class="fxMain">
+      <div class="fxTabs">
+        <button class="fxtab on" data-tab="color">色板</button>
+        <button class="fxtab" data-tab="fx">特效</button>
+      </div>
+      <div class="fxGrid" id="fxColor"></div>
+      <div class="fxGrid" id="fxFx" style="display:none"></div>
+      <div class="fxFill" id="fxFillRow"><span class="fl">填充</span>
+        <button class="fchip on" data-fill="0">无填充</button>
+        <button class="fchip" data-fill="1">当前色</button>
+      </div>
+      <div class="fxGlow"><button class="glowBtn" id="fxGlowBtn" title="发光：颜色跟着色板走"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>发光 <i>关</i></button></div>
+      <button class="fxclose" id="selCancel" title="取消选择">×</button>
+    </div>
+    <div class="fxSide">
+      <button class="fxsidebtn styleBtn" id="selStyleBtn" title="样式：点开色板 / 特效 / 填充"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/><circle cx="18" cy="17" r="2.5"/></svg>样式</button>
+      <button class="fxsidebtn" id="selClone" title="克隆（复制一份）"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>克隆</button>
+      <button class="fxsidebtn danger" id="selDel" title="删除选中对象"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- 独立「特效」弹窗：点底部按钮弹出，不选中也能用；选中时另有希沃原版浮动条 -->
+<div class="panel" id="stylePanel">
+  <div class="ptitle">样式 <button class="mini" id="styleClose">关闭</button></div>
+  <div class="spTabs">
+    <button class="sptab on" data-tab="color">色板</button>
+    <button class="sptab" data-tab="fx">特效</button>
+  </div>
+  <div class="fxGrid" id="spColor"></div>
+  <div class="fxGrid" id="spFx" style="display:none"></div>
+  <div class="fxFill" id="spFillRow"><span class="fl">填充</span>
+    <button class="fchip on" data-fill="0">无填充</button>
+    <button class="fchip" data-fill="1">当前色</button>
+  </div>
+  <div class="fxGlow"><button class="glowBtn" id="spGlowBtn" title="发光：颜色跟着色板走"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>发光 <i>关</i></button></div>
+</div>
+
+<div id="toast"></div></div></div>
+<input type="file" id="fileInput" accept="image/*" style="display:none">
+
+<script>
+(function(){
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const paper = $('#paper'), boardEl = $('#board');
+const bg = $('#bg'), bgx = bg.getContext('2d');
+const ink = $('#ink'), ix = ink.getContext('2d');
+const fx = $('#fx'), fxx = fx.getContext('2d');
+const committed = document.createElement('canvas'), cx = committed.getContext('2d');
+let W=0,H=0,dpr=1, raf=0;
+/* 板擦统一尺寸：鼠标光标 / 触屏跟随图 / 擦除区域共用这一组数。
+   SVG 外框 ER_W×ER_H，白色擦除面 ER_FW×ER_FH、圆角 ER_R。
+   橡皮大小固定，不随笔粗细 S.size 变化，避免「图大擦小」。 */
+const ER_W=44, ER_H=68, ER_FW=40, ER_FH=64, ER_R=10;
+
+/* 希沃白板5 授课端原图「色板」：2×4 共 8 个填充色块 */
+const PRESETS = ['#ef4444','#f59e0b','#fbbf24','#4ade80','#3b82f6','#e879f9','#ffffff','#000000'];
+const SHAPES = [
+  {k:'line',n:'直线',i:'i-line'},{k:'rect',n:'矩形',i:'i-rect'},
+  {k:'ellipse',n:'圆形',i:'i-circle'},{k:'tri',n:'三角形',i:'i-tri'},
+  {k:'arrow',n:'箭头',i:'i-arrow'}
+];
+
+let pages = [ {ops:[], redo:[]} ], pi = 0;
+const S = {
+  tool:'chalk', penType:'chalk', color:'#ffffff', size:7, alpha:.92,
+  filled:false, bgMode:'board', bgColor:'#000000', chalkTex:true,
+  filter:'none', spotOn:false, spotR:190, spotX:.5, spotY:.5,
+  timerOn:false, shape:'rect', sel:[], marquee:null, selBox:null, eraseMode:'point', style:{feel:'chalk',line:'solid',weight:2}, colorTouched:false, fx:0, glowOn:false
+};
+let dragOff=null, dragStart=null, textAt=null;
+let laserTrail=[], laserRaf=0;
+/* ===== 多指触控：每个 pointerId 一套独立上下文，几根手指 / 几支笔可同时写 =====
+   书写类（笔 / 橡皮 / 形状 / 激光）允许多指并行；交互类（选择 / 文本 / 聚光灯）
+   仍只认一根，避免框选与拖动打架。任何触点都照常成笔，不按接触面积做判断。 */
+const strokes=new Map();
+function flushActive(){
+  strokes.forEach(st=>{
+    const c=st.current;if(!c)return;
+    if(c.kind==='shape'&&Math.hypot(c.p1.x-c.p0.x,c.p1.y-c.p0.y)<3){freeLive(st);return;}
+    if(c.kind==='eraseArea'&&c.points.length<3){freeLive(st);return;}
+    commit(c);freeLive(st);
+  });
+  strokes.clear();
+}
+function cancelActive(){strokes.forEach(freeLive);strokes.clear();}
+function soloBusy(){for(const st of strokes.values())if(st.mode==='select'||st.mode==='spot')return true;return false;}
+
+/* ---------- 工具函数 ---------- */
+function toast(msg){
+  const t=$('#toast'), was=t.classList.contains('on');
+  t.textContent=msg;
+  t.classList.add('on');
+  if(was){t.classList.remove('bump');void t.offsetWidth;t.classList.add('bump');}
+  clearTimeout(t._t);
+  t._t=setTimeout(()=>{t.classList.remove('on');t.classList.remove('bump');},1900);
+}
+function fit(c,ctx){ c.width=Math.round(W*dpr); c.height=Math.round(H*dpr); ctx.setTransform(dpr,0,0,dpr,0,0); }
+function resize(){
+  const r=paper.getBoundingClientRect();
+  const nW=Math.max(1,Math.round(r.width)), nH=Math.max(1,Math.round(r.height));
+  const nD=Math.min(window.devicePixelRatio||1,2);
+  if(nW===W&&nH===H&&nD===dpr) return;
+  W=nW;H=nH;dpr=nD;
+  [bg,ink,fx,committed].forEach((c,i)=>fit(c,[bgx,ix,fxx,cx][i]));
+  drawBg(); rebuild(); render();
+}
+function rnd(i){ const x=Math.sin(i*12.9898)*43758.5453; return x-Math.floor(x); }
+function isDark(hex){
+  const c=hex.replace('#',''); const n=parseInt(c.length===3?c.split('').map(s=>s+s).join(''):c,16);
+  return ((n>>16&255)*.299+(n>>8&255)*.587+(n&255)*.114)<128;
+}
+
+/* ---------- 板面 ---------- */
+function drawBg(){
+  bgx.clearRect(0,0,W,H);
+  const custom=S.bgMode==='custom';
+  const base = custom ? S.bgColor : (S.bgMode==='board' ? '#000000' : '#ffffff');
+  bgx.fillStyle=base; bgx.fillRect(0,0,W,H);
+  const dark=isDark(base);
+
+  // 默认纯黑：无渐变、无擦痕、无颗粒
+  if(S.bgMode==='board'){
+    bgx.fillStyle='#000000';bgx.fillRect(0,0,W,H);
+  } else {
+    const cnt=Math.min(7000,Math.round(W*H/300));
+    bgx.fillStyle=dark?'rgba(255,255,255,.028)':'rgba(30,60,50,.03)';
+    for(let i=0;i<cnt;i++) bgx.fillRect(rnd(i+7)*W,rnd(i+7777)*H,1,1);
+  }
+
+  const step=28;
+  if(S.bgMode==='grid'||S.bgMode==='dots'||S.bgMode==='tian'||S.bgMode==='four'){
+    const c = dark?'rgba(255,255,255,.16)':'rgba(100,116,139,.20)';
+    bgx.strokeStyle=c; bgx.fillStyle=c; bgx.lineWidth=1;
+    if(S.bgMode==='grid'){
+      bgx.beginPath();
+      for(let x=step;x<W;x+=step){bgx.moveTo(x+.5,0);bgx.lineTo(x+.5,H);}
+      for(let y=step;y<H;y+=step){bgx.moveTo(0,y+.5);bgx.lineTo(W,y+.5);}
+      bgx.stroke();
+    } else if(S.bgMode==='dots'){
+      for(let x=step;x<W;x+=step) for(let y=step;y<H;y+=step){
+        bgx.beginPath();bgx.arc(x,y,1.1,0,Math.PI*2);bgx.fill();
+      }
+    } else if(S.bgMode==='tian'){
+      const s=96, dash=[4,4];
+      bgx.setLineDash(dash); bgx.globalAlpha=.7;
+      bgx.beginPath();
+      for(let x=s;x<W;x+=s){bgx.moveTo(x,0);bgx.lineTo(x,H);}
+      for(let y=s;y<H;y+=s){bgx.moveTo(0,y);bgx.lineTo(W,y);}
+      bgx.stroke(); bgx.setLineDash([]); bgx.globalAlpha=1;
+      bgx.strokeStyle=dark?'rgba(255,255,255,.28)':'rgba(100,116,139,.3)';
+      bgx.beginPath();
+      for(let x=0;x<W;x+=s){bgx.moveTo(x,0);bgx.lineTo(x,H);}
+      for(let y=0;y<H;y+=s){bgx.moveTo(0,y);bgx.lineTo(W,y);}
+      bgx.stroke();
+    } else if(S.bgMode==='four'){
+      bgx.strokeStyle=dark?'rgba(255,255,255,.25)':'rgba(100,116,139,.32)';
+      const s=80;
+      bgx.beginPath();
+      for(let y=s;y<H;y+=s) for(let k=0;k<4;k++){
+        const yy=y+k*15; bgx.moveTo(0,yy+.5); bgx.lineTo(W,yy+.5);
+      }
+      bgx.stroke();
+    }
+  }
+}
+
+/* ---------- 希沃式顺滑笔迹 ---------- */
+// 需要描边的工具（橡皮 / 荧光 / 虚线 / 霓虹 / 激光）走平滑曲线路径
+function inkPath(ctx,pts){
+  if(!pts||!pts.length)return;
+  ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);
+  if(pts.length===1){ctx.lineTo(pts[0].x+.01,pts[0].y);return;}
+  if(pts.length===2){ctx.lineTo(pts[1].x,pts[1].y);return;}
+  for(let i=1;i<pts.length-1;i++){
+    const mx=(pts[i].x+pts[i+1].x)/2,my=(pts[i].y+pts[i+1].y)/2;
+    ctx.quadraticCurveTo(pts[i].x,pts[i].y,mx,my);
+  }
+  ctx.lineTo(pts[pts.length-1].x,pts[pts.length-1].y);
+}
+function inkStroke(ctx,pts){ inkPath(ctx,pts); ctx.stroke(); }
+function drawDots(ctx,list){
+  (list||[]).forEach(d=>{ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,Math.PI*2);ctx.fill();});
+}
+// 书写笔：压感 + 运笔速度 + 起收笔锋 + Catmull-Rom 平滑重采样
+// 重采样结果缓存在 op._ink，提交后的笔迹不重复计算
+function smoothInk(op,base){
+  const s=op.points||[];
+  if(op._ink&&op._ink.n===s.length&&op._ink.base===base)return op._ink;
+  if(!s.length){op._ink={pts:[],widths:[],n:0,base};return op._ink;}
+  const n=s.length,rs=op.ratios||[],ts=op.ts||[];
+  const w=new Array(n);
+  for(let i=0;i<n;i++){
+    let v=1;
+    if(ts.length===n&&i>0){
+      const dt=Math.max(1,ts[i]-ts[i-1]);
+      const d=Math.hypot(s[i].x-s[i-1].x,s[i].y-s[i-1].y);
+      const sp=d/dt;                       // px/ms：写得快笔迹略细，慢则略粗
+      v=Math.max(.62,Math.min(1.25,1.22-sp*.58));
+    }
+    let ww=base*(rs[i]||1)*v;
+    const edge=Math.min(i,n-1-i);         // 起笔 / 收笔的自然笔锋
+    if(S.chalkTex&&edge<4)ww*=.6+.4*(edge/4);
+    w[i]=ww;
+  }
+  // 宽度移动平均，消除压感跳变造成的顿挫
+  const w2=w.map((_,i)=>{let a=0,c=0;for(let k=-2;k<=2;k++){const j=i+k;if(j>=0&&j<n){a+=w[j];c++;}}return a/c;});
+  if(n<3){op._ink={pts:s,widths:w2,n,base};return op._ink;}
+  const P=[],WW=[];
+  const G=i=>s[Math.max(0,Math.min(n-1,i))];
+  const Q=i=>w2[Math.max(0,Math.min(n-1,i))];
+  for(let i=0;i<n-1;i++){
+    const p0=G(i-1),p1=G(i),p2=G(i+1),p3=G(i+2);
+    // 段越长插得越密，快速运笔也不会出现折角
+    const per=Math.max(2,Math.min(14,Math.ceil(Math.hypot(p2.x-p1.x,p2.y-p1.y)/3)));
+    for(let k=0;k<per;k++){
+      const t=k/per,t2=t*t,t3=t2*t;
+      P.push({x:.5*(2*p1.x+(-p0.x+p2.x)*t+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3),
+              y:.5*(2*p1.y+(-p0.y+p2.y)*t+(2*p0.y-5*p1.y+4*p2.y-p3.y)*t2+(-p0.y+3*p1.y-3*p2.y+p3.y)*t3)});
+      WW.push(Q(i)+(Q(i+1)-Q(i))*t);
+    }
+  }
+  P.push({x:s[n-1].x,y:s[n-1].y});WW.push(w2[n-1]);
+  op._ink={pts:P,widths:WW,n,base};return op._ink;
+}
+// 离屏整笔合成：先把变宽笔迹以不透明方式画到独立图层，
+// 再按统一 alpha 一次贴回主画布。
+// 彻底消除逐段半透明叠加的亮斑、轮廓法线翻转的尖刺和自相交毛刺。
+/* ---------- 笔迹绘制引擎 ----------
+   已提交笔迹：整笔离屏合成一次贴回（消除半透明接缝亮斑 / 毛刺）。
+   正在写的活动笔：稳定前缀缓存在独立层，每帧只重画尾部约 120 个插值段，
+   帧耗时不再随笔画长度线性增长。两条路径共用同一套绘制与贴回函数。 */
+let inkLayer=null,inkLX=null;
+function ensureInkLayer(){
+  const w=Math.max(1,Math.round(W*dpr)),h=Math.max(1,Math.round(H*dpr));
+  if(!inkLayer){inkLayer=document.createElement('canvas');inkLX=inkLayer.getContext('2d');}
+  if(inkLayer.width!==w||inkLayer.height!==h){inkLayer.width=w;inkLayer.height=h;}
+  inkLX.setTransform(dpr,0,0,dpr,0,0);
+  inkLX.clearRect(0,0,W,H);
+  return inkLX;
+}
+function inkBase(op){
+  const feelMap={chalk:'chalk',pen:'pen',marker:'marker',neon:'neon',
+                 brush:'brush',flat:'brush',dash:'chalk'};
+  const feel=op.feel||feelMap[op.tool]||'chalk';
+  const wm={1:.62,2:1,3:1.55};
+  const bw=op.size*(wm[op.weight]||1);
+  let a=op.alpha,bw2=bw;
+  if(feel==='pen')        {a=Math.min(1,op.alpha*1.1);  bw2=bw*.78;}
+  else if(feel==='marker'){a=Math.min(1,op.alpha*.36); bw2=bw*2.3;}
+  else if(feel==='neon')  {a=Math.min(1,op.alpha*1.06);bw2=bw*.82;}
+  else if(feel==='brush') {a=Math.min(1,op.alpha*1.02);bw2=bw*1.5;}
+  else                    {a=Math.min(1,op.alpha*1.08);bw2=bw*.92;}
+  return {a,bw2};
+}
+function inkLineKind(op){return op.line||(op.tool==='dash'?'dash':'solid');}
+/* 把插值段 [from,to] 以不透明方式画进图层；withStart 时补画起点圆 */
+function drawInkRange(L,ink,op,base,ox,oy,ln,from,to,withStart){
+  const P=ink.pts,WW=ink.widths;
+  if(!P.length||to<from)return;
+  L.save();
+  L.strokeStyle=op.color;L.fillStyle=op.color;L.globalAlpha=1;
+  L.lineCap='round';L.lineJoin='round';
+  if(ln==='dash'||ln==='dot'){
+    // 虚线 / 点线：整条 path 一次描边，dash 相位连续，不会挤成实线
+    L.lineWidth=Math.max(1,base);
+    L.setLineDash(ln==='dash'?[base*2.3,base*1.6]:[base*.4,base*1.9]);
+    L.beginPath();L.moveTo(P[0].x+ox,P[0].y+oy);
+    for(let i=1;i<P.length;i++)L.lineTo(P[i].x+ox,P[i].y+oy);
+    L.stroke();L.setLineDash([]);
+  } else {
+    if(withStart){
+      const rad=Math.max(.5,WW[0]/2);
+      L.beginPath();L.arc(P[0].x+ox,P[0].y+oy,rad,0,Math.PI*2);L.fill();
+    }
+    for(let i=Math.max(1,from);i<=to;i++){
+      L.lineWidth=Math.max(.6,WW[i]);
+      L.beginPath();
+      L.moveTo(P[i-1].x+ox,P[i-1].y+oy);
+      L.lineTo(P[i].x+ox,P[i].y+oy);
+      L.stroke();
+    }
+  }
+  L.restore();
+}
+/* 统一 alpha + 光晕一次贴回，设备像素 1:1；位移已在图层里 */
+function blitInk(ctx,layer,op,base,F){
+  const a=ctx.globalAlpha;
+  ctx.save();
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalAlpha=a;
+  if(op.feel==='neon'){ctx.shadowColor=op.color;ctx.shadowBlur=base*1.7;}
+  if(F.glow){ctx.shadowColor=F.glow==='self'?op.color:F.glow;ctx.shadowBlur=base*F.blur;}
+  if(S.glowOn){ctx.shadowColor=op.color;ctx.shadowBlur=Math.max(ctx.shadowBlur||0,base*2.6);}
+  if(F.shadow){ctx.shadowColor='rgba(0,0,0,.95)';ctx.shadowBlur=base*1.3;ctx.shadowOffsetX=3*dpr;ctx.shadowOffsetY=4*dpr;}
+  ctx.drawImage(layer,0,0);
+  ctx.restore();
+}
+function smoothStroke(ctx,op,base){
+  const fx=op.fx|0,F=FX_RENDER[fx]||FX_RENDER[0];
+  base*=F.w;
+  const ink=smoothInk(op,base),P=ink.pts;
+  if(!P.length)return;
+  const L=ensureInkLayer(),ox=op.dx||0,oy=op.dy||0;
+  drawInkRange(L,ink,op,base,ox,oy,inkLineKind(op),0,P.length-1,true);
+  blitInk(ctx,inkLayer,op,base,F);
+}
+
+/* ---- 活动笔增量层：池化，最多缓存 8 张全屏画布（4 指同时写） ---- */
+const livePool=[],LIVE_TAIL=120;   // 收笔锋只影响最后约 6 段 × ≤14 插值点
+function takeLive(){
+  const c=livePool.pop()||document.createElement('canvas');
+  const w=Math.max(1,Math.round(W*dpr)),h=Math.max(1,Math.round(H*dpr));
+  if(c.width!==w||c.height!==h){c.width=w;c.height=h;}
+  const x=c.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);
+  x.clearRect(0,0,W,H);
+  return {c,x};
+}
+function giveLive(L){if(L&&livePool.length<8)livePool.push(L.c);}
+function freeLive(st){
+  if(!st)return;
+  giveLive(st.L);giveLive(st.S);
+  st.L=null;st.S=null;st.sig='';st.frozenEnd=0;
+}
+function liveSig(op,base){
+  return [op.color,op.size,op.alpha,op.feel,op.line,op.weight,op.fx,
+    S.glowOn,S.chalkTex,op.dx||0,op.dy||0,base,W,H,dpr,S.filter].join('|');
+}
+function paintLive(ctx,st){
+  const op=st.current;if(!op)return;
+  const ln=inkLineKind(op);
+  // 虚线 / 点线必须整条连续描边保持相位，回退到全量路径
+  if(ln!=='solid'){freeLive(st);paint(ctx,op);return;}
+  const fx=op.fx|0,F=FX_RENDER[fx]||FX_RENDER[0];
+  const ik=inkBase(op),base=ik.bw2*F.w;
+  const ink=smoothInk(op,base),P=ink.pts,n=P.length;
+  if(!n){freeLive(st);return;}
+  const sig=liveSig(op,base);
+  if(!st.L||st.sig!==sig){
+    freeLive(st);
+    st.L=takeLive();st.S=takeLive();st.sig=sig;st.frozenEnd=0;
+  }
+  const ox=op.dx||0,oy=op.dy||0;
+  const safe=Math.max(0,n-1-LIVE_TAIL);
+  if(safe>st.frozenEnd){
+    drawInkRange(st.L.x,ink,op,base,ox,oy,'solid',st.frozenEnd+1,safe,st.frozenEnd===0);
+    st.frozenEnd=safe;
+  }
+  // 每帧：前缀层 1:1 复制 → 补画尾部 → 整体贴回（alpha 一致，无接缝亮斑）
+  const S=st.S.x;
+  S.clearRect(0,0,W,H);
+  S.save();S.setTransform(1,0,0,1,0,0);S.drawImage(st.L.c,0,0);S.restore();
+  drawInkRange(S,ink,op,base,ox,oy,'solid',st.frozenEnd+1,n-1,st.frozenEnd===0);
+  ctx.save();ctx.globalAlpha=ik.a;blitInk(ctx,st.S.c,op,base,F);ctx.restore();
+}
+/* 橡皮擦除区域 = 板擦白色圆角面沿路径扫过的并集，形状与光标图片严格一致：
+   点一下擦 40×64，水平拖擦 64 高带，垂直拖擦 40 宽带。
+   destination-out 下用一次 fill，重叠区不会留半透明残影。 */
+function eraseStamp(ctx,P){
+  if(!P||!P.length)return;
+  const w=ER_FW,h=ER_FH,r=ER_R,step=4;
+  ctx.beginPath();
+  const stamp=(x,y)=>{
+    const X=x-w/2,Y=y-h/2;
+    if(ctx.roundRect)ctx.roundRect(X,Y,w,h,r);
+    else ctx.rect(X,Y,w,h);
+  };
+  stamp(P[0].x,P[0].y);
+  for(let i=1;i<P.length;i++){
+    const a=P[i-1],b=P[i],dx=b.x-a.x,dy=b.y-a.y;
+    const n=Math.max(1,Math.ceil(Math.hypot(dx,dy)/step));
+    for(let k=1;k<=n;k++)stamp(a.x+dx*k/n,a.y+dy*k/n);
+  }
+  ctx.fill();
+}
+function paint(ctx,op){
+  ctx.save();
+  if(op.dx||op.dy) ctx.translate(op.dx,op.dy);
+  ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.strokeStyle=op.color;ctx.fillStyle=op.color;
+  ctx.globalAlpha=op.alpha;ctx.lineWidth=op.size;
+  if(op.kind==='shape'&&op.filled&&op.fillColor)ctx.fillStyle=op.fillColor;
+
+  if(op.kind==='image'){
+    if(op.img&&op.img.complete) ctx.drawImage(op.img,op.ix,op.iy,op.iw,op.ih);
+    ctx.restore();return;
+  }
+  if(op.kind==='text'){
+    ctx.font=op.font||'600 30px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.textBaseline='top';
+    (op.text||'').split('\n').forEach((ln,i)=>ctx.fillText(ln,op.x,op.y+i*(op.line||38)));
+    ctx.restore();return;
+  }
+  if(op.kind==='shape'){
+    const a=op.p0,b=op.p1;
+    if(op.shape==='line'){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
+    else if(op.shape==='rect'){
+      ctx.beginPath();ctx.rect(Math.min(a.x,b.x),Math.min(a.y,b.y),Math.abs(b.x-a.x),Math.abs(b.y-a.y));
+      op.filled?ctx.fill():ctx.stroke();
+    } else if(op.shape==='ellipse'){
+      ctx.beginPath();ctx.ellipse((a.x+b.x)/2,(a.y+b.y)/2,Math.abs(b.x-a.x)/2,Math.abs(b.y-a.y)/2,0,0,Math.PI*2);
+      op.filled?ctx.fill():ctx.stroke();
+    } else if(op.shape==='tri'){
+      ctx.beginPath();ctx.moveTo((a.x+b.x)/2,Math.min(a.y,b.y));ctx.lineTo(Math.max(a.x,b.x),Math.max(a.y,b.y));ctx.lineTo(Math.min(a.x,b.x),Math.max(a.y,b.y));ctx.closePath();
+      op.filled?ctx.fill():ctx.stroke();
+    } else if(op.shape==='arrow'){
+      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+      const ang=Math.atan2(b.y-a.y,b.x-a.x), h=Math.max(12,op.size*3.2);
+      ctx.beginPath();ctx.moveTo(b.x,b.y);
+      ctx.lineTo(b.x-h*Math.cos(ang-.42),b.y-h*Math.sin(ang-.42));
+      ctx.moveTo(b.x,b.y);ctx.lineTo(b.x-h*Math.cos(ang+.42),b.y-h*Math.sin(ang+.42));ctx.stroke();
+    }
+    ctx.restore();return;
+  }
+  // 笔迹
+  if(op.kind==='eraseArea'){
+    // 圈擦：把闭合区域内的像素一次擦净，可撤销 / 重做
+    const q=op.points||[];if(q.length<3){ctx.restore();return;}
+    ctx.globalCompositeOperation='destination-out';ctx.globalAlpha=1;
+    ctx.beginPath();ctx.moveTo(q[0].x,q[0].y);
+    for(let i=1;i<q.length;i++)ctx.lineTo(q[i].x,q[i].y);
+    ctx.closePath();ctx.fill();ctx.restore();return;
+  }
+  if(op.tool==='eraser'){
+    // alpha 必须为 1，否则 destination-out 会留下淡灰残影，看起来像没擦掉。
+    // 擦除范围由 ER_* 决定（与板擦图片一致），不再用 op.size*3 的圆形细线。
+    ctx.globalCompositeOperation='destination-out';ctx.globalAlpha=1;
+    ctx.fillStyle='#000';
+    eraseStamp(ctx,op.points);ctx.restore();return;
+  }
+  if(op.tool==='spray'){
+    ctx.globalAlpha=op.alpha*.7;drawDots(ctx,op.dots);ctx.restore();return;
+  }
+  const ik=inkBase(op);
+  ctx.globalAlpha=ik.a;
+  smoothStroke(ctx,op,ik.bw2);
+  ctx.restore();
+}
+function rebuild(){ cx.clearRect(0,0,W,H); pages[pi].ops.forEach(o=>paint(cx,o)); }
+
+/* 拖动优化：拖动开始时把「未选中对象」快照到独立图层一次，
+   之后每帧只重画选中的那几个对象，不再整页 rebuild（长板书明显不卡） */
+let dragLayer=null,dragLx=null,dragBase=null,renderRaf=0,renderPending=false;
+function ensureDragLayer(){
+  const w=Math.max(1,Math.round(W*dpr)),h=Math.max(1,Math.round(H*dpr));
+  if(!dragLayer){dragLayer=document.createElement('canvas');dragLx=dragLayer.getContext('2d');}
+  if(dragLayer.width!==w||dragLayer.height!==h){dragLayer.width=w;dragLayer.height=h;}
+  dragLx.setTransform(dpr,0,0,dpr,0,0);
+  dragLx.clearRect(0,0,W,H);
+  return dragLx;
+}
+function beginDrag(){
+  const L=ensureDragLayer(),keep=new Set(S.sel);
+  pages[pi].ops.forEach((o,k)=>{if(!keep.has(k)&&o.tool!=='eraser'&&o.kind!=='eraseArea')paint(L,o);});
+  dragBase=dragLayer;
+}
+function endDrag(){
+  if(!dragBase)return;
+  dragBase=null;rebuild();
+}
+function scheduleRender(){
+  if(renderPending)return;
+  renderPending=true;
+  renderRaf=requestAnimationFrame(()=>{renderPending=false;render();});
+}
+
+function bbox(op){
+  const pad=(op.size||4)+6, dx=op.dx||0, dy=op.dy||0;
+  if(op.kind==='image') return {x:op.ix+dx,y:op.iy+dy,w:op.iw,h:op.ih};
+  if(op.kind==='text'){
+    cx.save();cx.font=op.font||'600 30px sans-serif';
+    const lines=(op.text||'').split('\n');
+    const w=Math.max(60,...lines.map(l=>cx.measureText(l).width));cx.restore();
+    return {x:op.x+dx-4,y:op.y+dy-4,w:w+12,h:lines.length*(op.line||38)+8};
+  }
+  if(op.kind==='shape'){
+    return {x:Math.min(op.p0.x,op.p1.x)+dx-pad,y:Math.min(op.p0.y,op.p1.y)+dy-pad,
+      w:Math.abs(op.p1.x-op.p0.x)+2*pad,h:Math.abs(op.p1.y-op.p0.y)+2*pad};
+  }
+  const p=op.points||[];
+  if(!p.length)return{x:0,y:0,w:0,h:0};
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  p.forEach(q=>{x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x);y1=Math.max(y1,q.y);});
+  (op.dots||[]).forEach(q=>{x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x);y1=Math.max(y1,q.y);});
+  return{x:x0+dx-pad,y:y0+dy-pad,w:x1-x0+2*pad,h:y1-y0+2*pad};
+}
+/* ---------- 渲染性能 / 动效调度 ---------- */
+/* render() 每帧都会被调用：缓存按钮引用 + 状态签名，避免每帧 5 次 DOM 查询与 innerHTML 重写 */
+let uiCache=null, uiSig='';
+function updateUI(){
+  if(!uiCache)uiCache={u:$('#btnUndo'),r:$('#btnRedo'),p:$('#btnPrev'),n:$('#btnNext'),pn:$('#pageNo')};
+  const sig=pages[pi].ops.length+'|'+pages[pi].redo.length+'|'+pi+'|'+pages.length;
+  if(sig===uiSig)return;
+  uiSig=sig;
+  uiCache.u.classList.toggle('dim',!pages[pi].ops.length);
+  uiCache.r.classList.toggle('dim',!pages[pi].redo.length);
+  uiCache.p.classList.toggle('dim',pi===0);
+  uiCache.n.classList.toggle('dim',pi===pages.length-1);
+  uiCache.pn.innerHTML=(pi+1)+' / '+pages.length+'<small>页码</small>';
+}
+/* 框选虚线「蚂蚁线」：只在拖框期间跑 rAF，松手即停，静止页面零开销 */
+let antsRaf=0, selFadeAt=0, selFadeRaf=0, mCount={key:'',t:0,n:0};
+function stopAnts(){if(antsRaf){cancelAnimationFrame(antsRaf);antsRaf=0;}}
+function tickAnts(){
+  antsRaf=0;
+  if(!S.marquee)return;
+  render();
+  antsRaf=requestAnimationFrame(tickAnts);
+}
+function startAnts(){mCount={key:'',t:0,n:0};stopAnts();antsRaf=requestAnimationFrame(tickAnts);}
+/* 选中框落地后的 180ms 渐入，短循环自动结束 */
+function startSelFade(){
+  selFadeAt=performance.now();
+  if(selFadeRaf)cancelAnimationFrame(selFadeRaf);
+  const step=()=>{
+    selFadeRaf=0;
+    if(S.sel.length&&performance.now()-selFadeAt<200){
+      render();selFadeRaf=requestAnimationFrame(step);
+    }
+  };
+  selFadeRaf=requestAnimationFrame(step);
+}
+/* 面板内容错落淡入（只设索引，动画由 CSS 负责） */
+function staggerPanel(p){
+  let i=0;
+  p.querySelectorAll('.pitem,.gitem,.mrow,.sw,.mini').forEach(el=>{
+    el.style.setProperty('--i',Math.min(i++,12));
+  });
+}
+/* 翻页 / 新建页时画布轻微淡入 */
+function flashPage(){
+  const el=$('#ink');el.classList.remove('pageIn');void el.offsetWidth;el.classList.add('pageIn');
+}
+
+function drawSelection(ctx){
+  if(!S.sel.length)return;
+  const ops=pages[pi].ops,bs=[];
+  S.sel.forEach(i=>{const op=ops[i];if(op)bs.push(bbox(op));});
+  if(!bs.length)return;
+  ctx.save();
+  // 落地后的短暂渐入；之后保持清晰
+  ctx.globalAlpha=selFadeAt?Math.min(1,(performance.now()-selFadeAt)/170):1;
+  ctx.strokeStyle='rgba(27,155,255,.95)';ctx.lineWidth=2;
+  ctx.shadowColor='rgba(27,155,255,.85)';ctx.shadowBlur=9;
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  bs.forEach(b=>{
+    ctx.strokeRect(b.x,b.y,b.w,b.h);
+    x0=Math.min(x0,b.x);y0=Math.min(y0,b.y);x1=Math.max(x1,b.x+b.w);y1=Math.max(y1,b.y+b.h);
+  });
+  ctx.shadowBlur=0;
+  if(x1>=x0){
+    ctx.fillStyle='rgba(27,155,255,.09)';ctx.fillRect(x0,y0,x1-x0,y1-y0);
+    ctx.strokeStyle='#3a7bd5';ctx.lineWidth=1.6;
+    ctx.strokeRect(x0,y0,x1-x0,y1-y0);
+    ctx.fillStyle='#fff';ctx.strokeStyle='#3a7bd5';ctx.lineWidth=1.6;
+    [[x0,y0],[x1,y0],[x1,y1],[x0,y1]].forEach(q=>{
+      ctx.beginPath();ctx.arc(q[0],q[1],5.5,0,Math.PI*2);ctx.fill();ctx.stroke();
+    });
+    // 顶部正中绿色旋转手柄（希沃授课端选中框）
+    ctx.beginPath();ctx.arc((x0+x1)/2,y0-18,5,0,Math.PI*2);
+    ctx.fillStyle='#4ade80';ctx.fill();
+    ctx.beginPath();ctx.moveTo((x0+x1)/2,y0-13);ctx.lineTo((x0+x1)/2,y0);
+    ctx.strokeStyle='#3a7bd5';ctx.lineWidth=1.4;ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawErasePreview(ctx,op){
+  const p=op.points||[];if(p.length<2)return;
+  ctx.save();ctx.beginPath();ctx.moveTo(p[0].x,p[0].y);
+  for(let i=1;i<p.length;i++)ctx.lineTo(p[i].x,p[i].y);
+  ctx.closePath();
+  ctx.fillStyle='rgba(27,155,255,.10)';ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=2;ctx.setLineDash([7,5]);
+  ctx.stroke();ctx.restore();
+}
+function drawMarquee(ctx){
+  const m=S.marquee;if(!m)return;
+  const r=rectOf(m);
+  ctx.save();
+  ctx.fillStyle='rgba(27,155,255,.16)';ctx.fillRect(r.x,r.y,r.w,r.h);
+  ctx.strokeStyle='#4fc3ff';ctx.lineWidth=2.5;ctx.setLineDash([9,5]);
+  ctx.lineDashOffset=-(performance.now()/42)%14;   // 蚂蚁线流动
+  ctx.strokeRect(r.x,r.y,r.w,r.h);ctx.setLineDash([]);ctx.lineDashOffset=0;
+  ctx.fillStyle='#fff';ctx.strokeStyle='#1b9bff';ctx.lineWidth=2;
+  [[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.h],[r.x,r.y+r.h]].forEach(q=>{
+    ctx.beginPath();ctx.arc(q[0],q[1],5.5,0,Math.PI*2);ctx.fill();ctx.stroke();
+  });
+  // 数量只做显示，节流到 ~14fps，避免每帧遍历整页对象
+  const key=Math.round(r.x)+','+Math.round(r.y)+','+Math.round(r.w)+','+Math.round(r.h);
+  const now=performance.now();
+  if(key!==mCount.key&&now-mCount.t>70)mCount={key,t:now,n:countInRect(r)};
+  const n=mCount.n;
+  const txt='松开选中 '+n+' 项';
+  ctx.font='700 13px "PingFang SC","Microsoft YaHei",sans-serif';
+  const tw=ctx.measureText(txt).width;
+  ctx.fillStyle='#1b9bff';
+  ctx.beginPath();rr(ctx,r.x+r.w/2-(tw+18)/2,r.y+r.h/2-14,tw+18,28,9);ctx.fill();
+  ctx.fillStyle='#fff';ctx.textBaseline='middle';ctx.fillText(txt,r.x+r.w/2-tw/2,r.y+r.h/2);
+  ctx.restore();
+}
+function countInRect(r){
+  let n=0;pages[pi].ops.forEach(op=>{if(op.tool!=='eraser'&&overlaps(bbox(op),r))n++;});
+  return n;
+}
+function rr(ctx,x,y,w,h,r){
+  if(typeof ctx.roundRect==='function'){ctx.roundRect(x,y,w,h,r);return;}
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+}
+function rectOf(m){return{x:Math.min(m.x0,m.x1),y:Math.min(m.y0,m.y1),
+  w:Math.abs(m.x1-m.x0),h:Math.abs(m.y1-m.y0)};}
+function overlaps(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
+function render(){
+  ix.clearRect(0,0,W,H);
+  if(dragBase){
+    // 拖动中：底图用快照，只重绘选中对象，避免整页重建
+    ix.drawImage(dragBase,0,0,W,H);
+    S.sel.forEach(k=>{const op=pages[pi].ops[k];
+      if(op&&op.tool!=='eraser'&&op.kind!=='eraseArea')paint(ix,op);});
+  } else ix.drawImage(committed,0,0,W,H);
+  /* 橡皮是「擦除」语义：destination-out 必须作用在 #ink 显示层，
+     画到透明的 #fx 叠加层等于什么都没擦 —— 这正是「擦完（松手）才更新」的根因。
+     每帧 ix 都从 committed 重画，所以这里擦的是当帧副本，不会累积、不会重复擦。
+     点擦沿轨迹擦、圈擦按当前闭合区域擦，两者拖动中即刻可见；收笔 commit 时
+     committed 本身被同样方式擦掉，视觉连续、无跳变。多指橡皮逐个生效。 */
+  strokes.forEach(st=>{
+    const c=st.current;if(!c)return;
+    if(c.tool==='eraser'||c.kind==='eraseArea')paint(ix,c);
+  });
+  fxx.clearRect(0,0,W,H);
+  strokes.forEach(st=>{const cur=st.current;
+    if(cur && cur.tool!=='laser'){
+      const isInk=cur.kind!=='shape'&&cur.kind!=='eraseArea'&&
+        cur.tool!=='eraser'&&cur.tool!=='spray'&&cur.tool!=='laser';
+      if(isInk)paintLive(fxx,st);
+      else if(cur.tool!=='eraser'&&cur.kind!=='eraseArea')paint(fxx,cur);
+    }
+    if(cur && cur.kind==='eraseArea') drawErasePreview(fxx,cur);
+  });
+  drawSelection(fxx);
+  drawMarquee(fxx);
+  const now=performance.now();
+  laserTrail=laserTrail.filter(t=>now-t.t<1100);
+  laserTrail.forEach(t=>{
+    const a=1-(now-t.t)/1100;
+    fxx.save();fxx.globalAlpha=a;fxx.strokeStyle='#ff3b30';fxx.lineWidth=4;
+    fxx.shadowColor='#ff3b30';fxx.shadowBlur=12;fxx.lineCap='round';fxx.lineJoin='round';
+    inkStroke(fxx,t.pts);fxx.restore();
+  });
+  if(laserTrail.length) scheduleLaser();
+  updateUI();
+}
+function scheduleLaser(){
+  if(laserRaf)return;
+  laserRaf=requestAnimationFrame(()=>{laserRaf=0;render();});
+}
+
+/* ---------- 书写 ---------- */
+const isShape=t=>['line','rect','ellipse','tri','arrow'].includes(t);
+function pos(e,r){r=r||ink.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
+function chalkAt(op,p){
+  // 不再撒随机颗粒：纯黑底上会形成毛刺噪点。
+  // 顺滑笔触由 smoothInk 的压感/速度曲线负责，笔迹边缘保持干净。
+  return;
+}
+function sprayAt(op,p){
+  const n=Math.max(6,Math.round(op.size/2));
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2,r=Math.random()*op.size*1.8;
+    op.dots.push({x:p.x+Math.cos(a)*r,y:p.y+Math.sin(a)*r,r:Math.max(.6,op.size*.07*(.5+Math.random()))});
+  }
+}
+function hit(p){
+  const ops=pages[pi].ops;
+  for(let i=ops.length-1;i>=0;i--){
+    if(ops[i].tool==='eraser')continue;
+    const b=bbox(ops[i]);
+    if(p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h) return i;
+  }
+  return -1;
+}
+function commit(op){ pages[pi].ops.push(op); pages[pi].redo=[]; paint(cx,op); render(); }
+function startText(p){
+  textAt={x:p.x,y:p.y};
+  const el=$('#textInput');
+  el.style.display='block';el.style.left=p.x+'px';el.style.top=p.y+'px';
+  el.style.color=S.color;el.textContent='';
+  setTimeout(()=>el.focus(),0);
+}
+function finishText(){
+  const el=$('#textInput'); if(el.style.display==='none'||!textAt)return;
+  const t=el.textContent.trim();
+  if(t) commit({kind:'text',tool:'text',text:t,color:S.color,alpha:S.alpha,
+    x:textAt.x,y:textAt.y,font:'600 30px "PingFang SC","Microsoft YaHei",sans-serif',line:38});
+  el.style.display='none';el.textContent='';textAt=null;
+}
+$('#textInput').addEventListener('blur',finishText);
+$('#textInput').addEventListener('keydown',e=>{ if(e.key==='Escape'){e.preventDefault();$('#textInput').style.display='none';textAt=null;} });
+
+ink.addEventListener('pointerdown',e=>{
+  if(strokes.has(e.pointerId))return;
+  /* 不按接触面积 / 触点尺寸做任何拦截：每个 pointerId 落下就照常成笔 */
+  // 交互类工具只允许一根指头；书写类允许多指同时落笔
+  const solo=(S.tool==='select'||S.tool==='text'||S.spotOn);
+  if(solo){if(strokes.size||soloBusy())return;}
+  else{
+    // 兜底：万一上次框选 / 聚光灯的 pointerup 丢失留下孤儿状态，
+    // 新的书写按下时直接清掉，绝不让它永久卡死「写不了字」
+    for(const [id,st] of strokes){
+      if(st.mode==='select'||st.mode==='spot')strokes.delete(id);
+    }
+  }
+  if(!strokes.size)finishText();
+  e.preventDefault();
+  const st={id:e.pointerId,tool:S.tool,eraseMode:S.eraseMode,mode:'stroke',
+    current:null,penEraseTool:null,laser:null,spot:false};
+  strokes.set(e.pointerId,st);
+  try{ink.setPointerCapture(e.pointerId);}catch(err){}
+  const p=pos(e);
+  if(S.spotOn){
+    st.mode='spot';st.spot=true;
+    S.spotX=p.x/W;S.spotY=p.y/H;updateSpot();render();return;
+  }
+  if(e.pointerType==='pen'&&(e.button===5||(e.buttons&32))){
+    st.penEraseTool=S.tool;S.tool='eraser';st.tool='eraser';
+  }
+  if(st.tool==='select'){
+    st.mode='select';
+    // 点中对象 = 选中并可拖动；空白处按下 = 拖出蓝框框选多个
+    const i=hit(p);
+    if(i>=0){
+      let picked=[i];
+      const g=pages[pi].ops[i].group;
+      if(g)picked=pages[pi].ops.map((o,k)=>o.group===g?k:-1).filter(k=>k>=0);
+      if(e.shiftKey||e.ctrlKey||e.metaKey){
+        picked.forEach(k=>{const j=S.sel.indexOf(k);if(j>=0)S.sel.splice(j,1);else S.sel.push(k);});
+      } else S.sel=picked.slice();
+      dragStart={x:p.x,y:p.y,base:S.sel.map(k=>({k,
+        dx:pages[pi].ops[k].dx||0,dy:pages[pi].ops[k].dy||0}))};
+      S.marquee=null;
+      beginDrag();startSelFade();
+    } else {
+      endDrag();S.sel=[];S.selBox=null;dragStart=null;
+      $('#selBar').classList.remove('on');$('#selBar').dataset.count=0;
+      S.marquee={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
+      startAnts();
+    }
+    showSelBar();render();return;
+  }
+  if(st.tool==='eraser'&&st.eraseMode==='area'){
+    st.current={kind:'eraseArea',tool:'eraser',size:S.size,alpha:1,
+      points:[{x:p.x,y:p.y}],ratios:[],ts:[],
+      p0:{x:p.x,y:p.y},p1:{x:p.x,y:p.y}};
+    render();return;
+  }
+  if(st.tool==='text'){
+    strokes.delete(e.pointerId);
+    try{ink.releasePointerCapture(e.pointerId);}catch(err){}
+    startText(p);return;
+  }
+  if(st.tool==='laser'){
+    st.mode='laser';st.laser={pts:[p],t:performance.now()};
+    laserTrail.push(st.laser);render();return;
+  }
+  const col=S.color;
+  st.current={kind:st.tool==='shape'?'shape':'stroke',tool:st.tool,
+    shape:S.shape,color:col,size:S.size,alpha:S.alpha,filled:S.filled,
+    feel:S.style.feel,line:S.style.line,weight:S.style.weight,fx:S.fx|0,
+    points:[{x:p.x,y:p.y}],ratios:[pRatio(e)],ts:[e.timeStamp||performance.now()],
+    dots:[],p0:{x:p.x,y:p.y},p1:{x:p.x,y:p.y}};
+  if(st.current.tool==='chalk')chalkAt(st.current,p);
+  if(st.current.tool==='spray')sprayAt(st.current,p);
+  render();
+});
+ink.addEventListener('pointermove',e=>{
+  const st=strokes.get(e.pointerId);
+  if(!st)return;
+  const r=ink.getBoundingClientRect();
+  if(st.mode==='spot'){
+    const p=pos(e,r);
+    S.spotX=p.x/W;S.spotY=p.y/H;updateSpot();render();
+    return;
+  }
+  e.preventDefault();
+  // Windows 高采样触控笔：补齐合并事件中的中间点，笔迹更顺滑
+  let evs=[e];
+  if(typeof e.getCoalescedEvents==='function'){
+    const c=e.getCoalescedEvents();if(c&&c.length)evs=c;
+  }
+  for(const ev of evs){
+    const p=pos(ev,r);
+    if(st.mode==='select'){
+      if(S.marquee){S.marquee.x1=p.x;S.marquee.y1=p.y;}
+      else if(dragStart){
+        const ddx=p.x-dragStart.x,ddy=p.y-dragStart.y;
+        dragStart.base.forEach(o=>{const op=pages[pi].ops[o.k];
+          if(op){op.dx=o.dx+ddx;op.dy=o.dy+ddy;}});
+      }
+      continue;
+    }
+    if(st.mode==='laser'){
+      const t=st.laser;
+      if(t){t.pts.push(p);t.t=performance.now();}
+      continue;
+    }
+    const cur=st.current;
+    if(!cur)continue;
+    if(cur.kind==='shape')cur.p1={x:p.x,y:p.y};
+    else {
+      const last=cur.points[cur.points.length-1];
+      if(Math.hypot(p.x-last.x,p.y-last.y)>1){
+        cur.points.push({x:p.x,y:p.y});
+        cur.ratios.push(pRatio(ev,ev.pointerType||e.pointerType));
+        cur.ts.push(ev.timeStamp||performance.now());
+        if(cur.tool==='chalk')chalkAt(cur,p);
+        if(cur.tool==='spray')sprayAt(cur,p);
+      }
+    }
+  }
+  if(!S.marquee)scheduleRender();
+});
+function endPointer(e){
+  const st=strokes.get(e.pointerId);
+  if(!st)return;
+  strokes.delete(e.pointerId);
+  try{ink.releasePointerCapture(e.pointerId);}catch(err){}
+  if(st.penEraseTool!==null)S.tool=st.penEraseTool;
+  if(st.mode==='laser'){render();return;}
+  if(st.mode==='select'){
+    if(S.marquee){
+      const r=rectOf(S.marquee);
+      if(r.w>6&&r.h>6){
+        S.sel=[];S.selBox=r;
+        pages[pi].ops.forEach((op,i)=>{
+          if(op.tool!=='eraser'&&overlaps(bbox(op),r))S.sel.push(i);
+        });
+        S.sel=expandGroups(S.sel);
+        if(!S.sel.length){S.selBox=null;toast('这个框里没有内容，重新拖一个吧');}
+      }
+      S.marquee=null;
+    }
+    stopAnts();endDrag();
+    dragStart=null;dragOff=null;
+    if(S.sel.length)startSelFade();
+    showSelBar();render();return;
+  }
+  const cur=st.current;
+  if(cur){
+    if(cur.kind==='shape'&&Math.hypot(cur.p1.x-cur.p0.x,cur.p1.y-cur.p0.y)<3){/* 忽略点一下 */}
+    else if(cur.kind==='eraseArea'&&cur.points.length<3){/* 忽略未闭合 */}
+    else commit(cur);
+  }
+  freeLive(st);
+  render();
+}
+ink.addEventListener('pointerup',endPointer);
+ink.addEventListener('pointercancel',endPointer);
+ink.addEventListener('lostpointercapture',endPointer);
+ink.addEventListener('pointerdown',()=>{if(!strokes.size&&S.tool!=='select'&&S.sel.length){clearSel();}},true);
+
+/* ---------- 撤销 / 重做 / 页面 ---------- */
+function undo(){endDrag();const pg=pages[pi];if(!pg.ops.length)return;pg.redo.push(pg.ops.pop());clearSel();rebuild();render();}
+function redo(){endDrag();const pg=pages[pi];if(!pg.redo.length)return;const o=pg.redo.pop();pg.ops.push(o);paint(cx,o);render();}
+function addPage(){pages.splice(pi+1,0,{ops:[],redo:[]});pi++;clearSel();closePanels();rebuild();render();flashPage();toast('已新建第 '+(pi+1)+' 页');}
+function goto(i){if(i<0||i>=pages.length)return;finishText();endDrag();pi=i;cancelActive();clearSel();rebuild();render();flashPage();}
+$('#btnUndo').onclick=undo; $('#btnRedo').onclick=redo;
+$('#btnPrev').onclick=()=>goto(pi-1); $('#btnNext').onclick=()=>goto(pi+1);
+$('#btnAdd').onclick=addPage; $('#pgAdd').onclick=addPage;
+$('#pageNo').onclick=()=>{buildThumbs();togglePanel('#pagePanel');};
+/* ---------- 页面缩略图：内容指纹缓存 + 每帧 8ms 预算分帧填充 ----------
+   旧版每次点页码都把全部页重画一遍（30 页实测 ~650ms 卡住主线程）。
+   现在只在页内容 / 板面 / 全局渲染参数变化时重画，且按帧预算摊开。 */
+const thumbCache=new WeakMap();   // 页对象 -> {key,canvas}，删除页自动回收
+let thumbSeq=0;
+function thumbKey(pg){
+  const ops=pg.ops||[];
+  let fp=ops.length+'|'+(pg.redo?pg.redo.length:0);
+  for(let i=0;i<ops.length;i++){
+    const o=ops[i];
+    fp+=';'+[o.color,o.fx|0,o.dx||0,o.dy||0,o.filled?1:0,o.fillColor||'',
+      o.feel||'',o.line||'',o.weight||0,o.alpha,o.text||'',o.shape||'',o.kind||''].join(',');
+  }
+  return fp+'#'+[W,H,dpr,S.bgMode,S.bgColor,S.glowOn,S.filter,S.chalkTex].join(',');
+}
+function thumbCanvas(pg,key){
+  const e=thumbCache.get(pg);
+  if(e&&e.key===key)return e.canvas;
+  const c=document.createElement('canvas');c.width=200;c.height=128;
+  const t=c.getContext('2d');
+  t.fillStyle=S.bgMode==='board'?'#000':(S.bgMode==='custom'?S.bgColor:'#fff');
+  t.fillRect(0,0,200,128);
+  const tmp=document.createElement('canvas');tmp.width=W;tmp.height=H;
+  const tc=tmp.getContext('2d');pg.ops.forEach(o=>paint(tc,o));
+  t.drawImage(tmp,0,0,200,128);
+  thumbCache.set(pg,{key,canvas:c});
+  return c;
+}
+function buildThumbs(){
+  const box=$('#thumbs');box.innerHTML='';
+  const my=++thumbSeq,items=[];
+  pages.forEach((pg,i)=>{
+    const d=document.createElement('div');d.className='thumb'+(i===pi?' on':'');
+    const s=document.createElement('span');s.textContent='第 '+(i+1)+' 页'+(i===pi?' · 当前':'');d.appendChild(s);
+    if(pages.length>1){
+      const del=document.createElement('div');del.className='del';del.textContent='删除';
+      del.onclick=ev=>{ev.stopPropagation();pages.splice(i,1);pi=Math.min(pi,pages.length-1);buildThumbs();rebuild();render();};
+      d.appendChild(del);
+    }
+    d.onclick=()=>{goto(i);closePanels();};
+    box.appendChild(d);
+    items.push({pg,d});
+  });
+  let k=0;
+  const fill=()=>{
+    if(my!==thumbSeq)return;                 // 面板重开，丢弃上一批
+    const t0=performance.now();
+    while(k<items.length&&performance.now()-t0<8){  // 每帧最多占用 8ms
+      const it=items[k++];
+      it.d.insertBefore(thumbCanvas(it.pg,thumbKey(it.pg)),it.d.firstChild);
+    }
+    if(k<items.length)requestAnimationFrame(fill);
+  };
+  requestAnimationFrame(fill);
+}
+
+/* ---------- 选中对象操作条（仿希沃白板5 选择工具） ----------
+   颜色常驻在下方直接点，样式就地展开，都不跳到「笔」面板。
+   改过的样式同时成为后续新笔的默认样式，板书不再只有一种白线。 */
+function selBounds(){
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  S.sel.forEach(i=>{const op=pages[pi].ops[i];if(!op)return;const b=bbox(op);
+    x0=Math.min(x0,b.x);y0=Math.min(y0,b.y);x1=Math.max(x1,b.x+b.w);y1=Math.max(y1,b.y+b.h);});
+  return {x0,y0,x1,y1};
+}
+function expandGroups(list){
+  const ops=pages[pi].ops,gs=new Set();
+  list.forEach(i=>{const g=ops[i]&&ops[i].group;if(g)gs.add(g);});
+  if(!gs.size)return list.slice();
+  const out=list.slice();
+  ops.forEach((o,i)=>{if(o.group&&gs.has(o.group)&&!out.includes(i))out.push(i);});
+  return out;
+}
+function applySelColor(hex){
+  S.color=hex;S.colorTouched=true;
+  $$('#swatches .sw').forEach(s=>s.classList.toggle('on',s.dataset.hex===hex));
+  const ci=$('#swatches input[type=color]');if(ci)ci.value=hex;
+  refreshPresetPreviews();
+  $$('#fxColor .fxc[data-hex="'+hex+'"],#spColor .fxc[data-hex="'+hex+'"]').forEach(el=>{
+    el.classList.remove('ripple');void el.offsetWidth;el.classList.add('ripple');
+    setTimeout(()=>el.classList.remove('ripple'),460);
+  });
+  if(S.sel.length){
+    S.sel.forEach(k=>{const op=pages[pi].ops[k];if(op){op.color=hex;op._ink=null;}});
+    pages[pi].redo=[];rebuild();render();
+    toast('已把选中的 '+S.sel.length+' 项改成 '+hex);
+  }
+}
+function syncStyleUI(){
+  $$('#selStyleRow .chip').forEach(c=>{
+    const v=S.style[c.dataset.k];
+    c.classList.toggle('on',String(v)===c.dataset.v);
+  });
+}
+function applySelStyle(k,v){
+  S.style[k]=v;
+  if(S.sel.length){
+    S.sel.forEach(i=>{const op=pages[pi].ops[i];if(op){op[k]=v;op._ink=null;}});
+    pages[pi].redo=[];rebuild();
+  }
+  syncStyleUI();syncPresetCards();render();
+  const names={line:{solid:'实线',dash:'虚线',dot:'点线'},weight:{1:'细',2:'中',3:'粗'},
+    feel:{chalk:'粉笔',pen:'硬笔',brush:'毛笔',marker:'荧光',neon:'霓虹'}};
+  toast('样式已改为「'+names[k][v]+'」'+(S.sel.length?'（选中 '+S.sel.length+' 项）':'（后续新笔生效）'));
+}
+function showSelBar(){
+  selAnchor=null;   // 新一次框选，重新按选中框算锚点
+  const bar=$('#selBar');
+  if(!S.sel.length){bar.classList.remove('on','open');return;}
+  syncStyleUI();buildFxGrids();syncFxUI();
+  // 希沃原版：框选完先只出现「样式 / 克隆 / 删除」小条，
+  // 色板/特效菜单必须点「样式」才展开，不自动糊上来
+  bar.classList.remove('open');
+  $('#selStyleBtn').classList.remove('on');
+  fxTab='color';
+  $$('#selBar .fxtab').forEach(b=>b.classList.toggle('on',b.dataset.tab==='color'));
+  const fc=$('#fxColor'),ff=$('#fxFx');
+  if(fc)fc.style.display='grid';
+  if(ff)ff.style.display='none';
+  syncFillUI();syncGlowUI();setFxTab('color');
+  bar.dataset.count=S.sel.length;
+  bar.classList.add('on');
+  positionFxPanel();
+}
+function clearSel(){
+  selAnchor=null;
+  endDrag();stopAnts();
+  S.sel=[];S.selBox=null;S.marquee=null;
+  $('#selBar').classList.remove('on','open');
+  $('#selStyleBtn').classList.remove('on');
+  $('#selBar').dataset.count=0;
+  render();
+}
+$('#selClone').onclick=()=>{
+  if(!S.sel.length)return;
+  const pg=pages[pi],picked=S.sel.map(i=>pg.ops[i]).filter(Boolean);
+  const copies=picked.map(o=>{
+    const c=Object.assign({},o);
+    c.dx=(o.dx||0)+26;c.dy=(o.dy||0)+26;c._ink=null;c.group=null;
+    if(o.points)c.points=o.points.map(q=>({x:q.x,y:q.y}));
+    if(o.ratios)c.ratios=o.ratios.slice();
+    if(o.ts)c.ts=o.ts.slice();
+    if(o.dots)c.dots=o.dots.map(d=>({x:d.x,y:d.y,r:d.r}));
+    if(o.p0)c.p0={x:o.p0.x,y:o.p0.y};
+    if(o.p1)c.p1={x:o.p1.x,y:o.p1.y};
+    return c;
+  });
+  pg.ops.push(...copies);
+  const n=pg.ops.length;
+  S.sel=Array.from({length:copies.length},(_,k)=>n-copies.length+k);
+  pg.redo=[];rebuild();showSelBar();render();toast('已克隆 '+copies.length+' 项');
+};
+/* 一个预设：老师学生都看得懂，点一下就把选中内容和后续新笔
+   都变成「清晰板书」——清楚的粗实线。完整版另外保留详细样式行。 */
+
+
+/* ---------- 色板 / 特效（照希沃白板授课端原图 1:1） ----------
+   选中笔迹后，下方浮出白底小面板：
+   「色板」页 = 2×4 方形色块（希沃原版 8 色）；「特效」页 = 2×4「A」样张，
+   最后一格斜线 = 无特效。右侧拼接「克隆 / 删除」。
+   每格直接是应用后的样子，点一下立即生效；颜色与特效互不影响。 */
+/* 发光 / 描边色统一用 'self'：跟着笔迹当前颜色走，色板改色，光也跟着变 */
+const FX_RENDER={
+  0:{w:1},
+  1:{w:1.00,glow:'self',blur:.9},            // 白描边（当前色柔边）
+  2:{w:1.9},                                 // 实心：明显加粗
+  3:{w:.70,glow:'self',blur:.6},             // 细描边
+  4:{w:1.35,glow:'self',blur:1.3},           // 双描边
+  5:{w:.45},                                 // 细体
+  6:{w:1.10,shadow:1},                       // 阴影
+  7:{w:1.00,glow:'self',blur:2.6}            // 发光：强彩色柔光
+};
+const FX_NAMES={0:'无特效',1:'白描边',2:'实心',3:'细描边',4:'双描边',5:'细体',6:'阴影',7:'发光'};
+let fxTab='color', spTab='color';
+/* 用与板面一致的渲染思路画「A」样张：卡片里就是应用后的样子 */
+function drawFxPreview(cv,k){
+  const d=Math.min(window.devicePixelRatio||1,2);
+  const w=cv.clientWidth||54,h=cv.clientHeight||54;
+  cv.width=Math.max(1,Math.round(w*d));cv.height=Math.max(1,Math.round(h*d));
+  const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);
+  c.fillStyle='#0b0b0b';c.fillRect(0,0,w,h);
+  if(k===0){                       // 斜线格：无特效
+    c.fillStyle='#f4f7f9';c.fillRect(0,0,w,h);
+    c.strokeStyle='#3fb54d';c.lineWidth=2;c.lineCap='round';
+    c.beginPath();c.moveTo(7,h-7);c.lineTo(w-7,7);c.stroke();
+    return;
+  }
+  // 样张直接用「当前色」画：色板换色，8 张 A 和光晕立刻跟着变
+  const F=FX_RENDER[k]||FX_RENDER[0],col=S.color||'#ffffff';
+  c.save();
+  c.font='700 '+Math.round(h*.66)+'px Georgia,"Times New Roman",serif';
+  c.textAlign='center';c.textBaseline='middle';
+  const cx=w/2,cy=h/2+1;
+  const gb=(F.blur||0)*h*.34+(S.glowOn?h*.20:0);
+  if(F.glow||S.glowOn){c.shadowColor=col;c.shadowBlur=gb;}
+  if(F.shadow){c.shadowColor='rgba(0,0,0,.95)';c.shadowBlur=7;c.shadowOffsetX=2;c.shadowOffsetY=3;}
+  if(k===2||k===7){c.fillStyle=col;c.fillText('A',cx,cy);}
+  else if(k===5){c.shadowBlur=0;c.lineWidth=1;c.strokeStyle=col;c.strokeText('A',cx,cy);}
+  else{
+    c.fillStyle='#fff';c.fillText('A',cx,cy);
+    const keep=c.shadowBlur;c.shadowBlur=0;
+    c.lineWidth=k===4?2.6:(k===3?1.1:1.8);
+    c.strokeStyle=col;c.strokeText('A',cx,cy);
+    c.shadowBlur=keep;
+  }
+  c.restore();
+}
+function fillColorGrid(cg){
+  // 希沃原版 2×4：8 个填充色块，不多不少；自定义取色仍留在笔面板里
+  PRESETS.forEach(hex=>{
+    const b=document.createElement('button');
+    b.className='fxc sw';b.dataset.hex=hex;b.style.background=hex;
+    b.title='改成 '+hex;
+    const t=document.createElement('span');t.className='fxtick';t.textContent='✓';
+    b.appendChild(t);
+    b.onclick=()=>applySelColor(hex);cg.appendChild(b);
+  });
+}
+function fillFxGrid(fg){
+  [1,2,3,4,5,6,7,0].forEach(k=>{
+    const b=document.createElement('button');b.className='fxc';b.dataset.fx=k;
+    b.title=k===0?'恢复原样（无特效）':'应用特效「'+FX_NAMES[k]+'」';
+    const cv=document.createElement('canvas');b.appendChild(cv);
+    b.onclick=()=>applyFx(k);fg.appendChild(b);
+  });
+}
+function buildFxGrids(){
+  [['#fxColor','#fxFx'],['#spColor','#spFx']].forEach(pair=>{
+    const cg=$(pair[0]),fg=$(pair[1]);if(!cg||!fg)return;
+    if(!cg.children.length)fillColorGrid(cg);
+    if(!fg.children.length)fillFxGrid(fg);
+  });
+  refreshFxPreviews();
+}
+function refreshFxPreviews(){
+  $$('#fxFx .fxc,#spFx .fxc').forEach(b=>drawFxPreview(b.querySelector('canvas'),+b.dataset.fx));
+  syncFxUI();syncGlowUI();
+}
+function syncFxUI(){
+  $$('#fxColor .fxc.sw,#spColor .fxc.sw').forEach(b=>b.classList.toggle('on',b.dataset.hex===S.color));
+  $$('#fxFx .fxc,#spFx .fxc').forEach(b=>b.classList.toggle('on',+b.dataset.fx===(S.fx|0)));
+}
+function setFxTab(t){
+  fxTab=t;
+  $$('#selBar .fxtab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+  const cg=$('#fxColor'),fg=$('#fxFx');
+  if(cg)cg.style.display=t==='color'?'grid':'none';
+  if(fg)fg.style.display=t==='fx'?'grid':'none';
+  const fr=$('#fxFillRow');if(fr)fr.classList.toggle('on',t==='color'&&selHasShape());
+  positionFxPanel();
+}
+function setSpTab(t){
+  spTab=t;
+  $$('#stylePanel .sptab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+  const cg=$('#spColor'),fg=$('#spFx');
+  if(cg)cg.style.display=t==='color'?'grid':'none';
+  if(fg)fg.style.display=t==='fx'?'grid':'none';
+  const fr=$('#spFillRow');if(fr)fr.classList.toggle('on',t==='color'&&selHasShape());
+}
+/* 点特效格：选中笔迹立刻变样，后续新笔也继承；颜色保持不变 */
+function applyFx(k){
+  S.fx=k;
+  if(S.sel.length){
+    S.sel.forEach(i=>{const op=pages[pi].ops[i];if(op){op.fx=k;op._ink=null;}});
+    pages[pi].redo=[];rebuild();
+  }
+  syncFxUI();render();
+  const inkEl=$('#ink');inkEl.classList.remove('fxPulse');void inkEl.offsetWidth;
+  inkEl.classList.add('fxPulse');setTimeout(()=>inkEl.classList.remove('fxPulse'),300);
+  const b=$('#fxFx .fxc[data-fx="'+k+'"]');
+  if(b){b.classList.remove('flash');void b.offsetWidth;b.classList.add('flash');
+    setTimeout(()=>b.classList.remove('flash'),460);}
+  toast(k===0?'已恢复原样':'已应用特效「'+FX_NAMES[k]+'」'+
+    (S.sel.length?'（选中 '+S.sel.length+' 项）':'（后面写的也生效）'));
+}
+/* 收起时就按「展开态」算好锚点并缓存：点开样式后按钮条绝不位移、绝不翻到上方 */
+let selAnchor=null;
+function positionFxPanel(){
+  const bar=$('#selBar');if(!bar)return;
+  if(selAnchor){                       // 展开 / 收起 / 切页签都复用同一锚点
+    bar.style.left=selAnchor.left+'px';bar.style.top=selAnchor.top+'px';return;
+  }
+  const side=$('.fxSide');
+  const sw0=side?side.offsetWidth:186;                 // 收起态小条宽
+  const MW=window.innerWidth<=700?232:272;             // 展开面板宽（挂在按钮条左侧）
+  const MH=window.innerWidth<=700?215:240;             // 展开态保守高度
+  let left,top;
+  if(S.sel.length){
+    const b=selBounds(),r=ink.getBoundingClientRect();
+    left=r.left+(b.x0+b.x1)/2-sw0/2;
+    top=r.top+b.y1+12;
+  }else{
+    left=(window.innerWidth-sw0)/2;
+    top=window.innerHeight-MH-92;
+  }
+  // 左侧给面板留位置；纵向只贴底，删掉原来「翻到选中框上方」的分支
+  left=Math.max(8+MW+7,Math.min(window.innerWidth-sw0-8,left));
+  top=Math.max(8,Math.min(window.innerHeight-MH-8,top));
+  selAnchor={left:Math.round(left),top:Math.round(top)};
+  bar.style.left=selAnchor.left+'px';bar.style.top=selAnchor.top+'px';
+}
+/* 点小条上的「样式」才展开色板 / 特效 / 填充大面板；再点收起 */
+function animateSideFlip(change){
+  const side=$('#selBar .fxSide');
+  if(!side||window.matchMedia('(prefers-reduced-motion:reduce)').matches)return change();
+  const btns=[...side.querySelectorAll('.fxsidebtn')];
+  const first=btns.map(b=>b.getBoundingClientRect());
+  change();
+  const last=btns.map(b=>b.getBoundingClientRect());
+  btns.forEach((b,i)=>{
+    const dx=first[i].left-last[i].left,dy=first[i].top-last[i].top;
+    if(Math.abs(dx)<1&&Math.abs(dy)<1)return;
+    b.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'translate(0,0)'}],
+      {duration:440,easing:'cubic-bezier(.34,1.35,.5,1)'});
+  });
+}
+function toggleFxMain(force){
+  const bar=$('#selBar');
+  const open=force===undefined?!bar.classList.contains('open'):!!force;
+  animateSideFlip(()=>{
+    bar.classList.toggle('open',open);
+    $('#selStyleBtn').classList.toggle('on',open);
+    if(open){setFxTab('color');syncFillUI();}
+    syncGlowUI();
+    positionFxPanel();
+  });
+}
+/* 希沃原版「填充」：只对选中的封闭形状生效，笔迹不显示这一行 */
+function selHasShape(){
+  return S.sel.some(i=>{const o=pages[pi].ops[i];return o&&o.kind==='shape'&&
+    o.shape!=='line'&&o.shape!=='arrow';});
+}
+function syncGlowUI(){
+  $$('#fxGlowBtn,#spGlowBtn').forEach(b=>{
+    b.classList.toggle('on',S.glowOn);
+    const i=b.querySelector('i');if(i)i.textContent=S.glowOn?'开':'关';
+  });
+}
+function toggleGlow(){
+  S.glowOn=!S.glowOn;
+  syncGlowUI();refreshFxPreviews();
+  rebuild();render();   // 已有笔迹的光跟着当前色一起变
+  toast(S.glowOn?'发光已开 · 颜色跟着色板走':'发光已关');
+}
+function syncFillUI(){
+  const show=selHasShape();
+  $$('#fxFillRow,#spFillRow').forEach(r=>r.classList.toggle('on',show));
+  const picked=S.sel.map(i=>pages[pi].ops[i]).filter(Boolean);
+  const filled=picked.some(o=>o&&o.kind==='shape'&&o.filled);
+  $$('#fxFillRow .fchip,#spFillRow .fchip').forEach(b=>{
+    b.classList.toggle('on',(+b.dataset.fill===1)===filled);
+  });
+}
+function applyFill(v){
+  const picked=S.sel.map(i=>pages[pi].ops[i]).filter(Boolean)
+    .filter(o=>o.kind==='shape'&&o.shape!=='line'&&o.shape!=='arrow');
+  if(!picked.length){toast('填充只对矩形 / 圆形 / 三角形有效');return;}
+  picked.forEach(o=>{o.filled=!!v;if(v)o.fillColor=S.color;});
+  pages[pi].redo=[];rebuild();render();syncFillUI();
+  toast(v?'已用当前色填充 '+(picked.length)+' 个形状':'已取消填充');
+}
+function openFxPanel(tab){
+  buildFxGrids();
+  if(tab)setFxTab(tab);
+  syncFxUI();
+  $('#selBar').classList.add('on');
+  positionFxPanel();
+}
+/* 兼容旧调用点，避免改动其余逻辑 */
+function openStylePanel(){
+  if(S.sel.length){
+    // 框选后点「样式」：展开贴在选中框下方的希沃原版菜单
+    showSelBar();toggleFxPanelOpen(true);
+  } else {
+    // 没选中时：底部按钮弹出独立小窗口，先调好后续笔的颜色 / 特效
+    buildFxGrids();
+    togglePanel('#stylePanel');
+    tailTo($('#stylePanel'),$('#btnStyle'));
+    setSpTab('color');syncFxUI();syncFillUI();syncGlowUI();
+  }
+}
+function toggleFxPanelOpen(v){toggleFxMain(v);}
+function buildPresetCards(){buildFxGrids();}
+function syncPresetCards(){syncFxUI();}
+function refreshPresetPreviews(){refreshFxPreviews();}
+
+// 详细样式行只在完整版存在，按 DOM 是否存在自动适配，避免空指针
+if($('#selStyle')&&$('#selStyleRow')){
+  $('#selStyle').onclick=()=>{
+    $('#selStyleRow').classList.toggle('on');
+    $('#selStyle').classList.toggle('on',$('#selStyleRow').classList.contains('on'));
+    showSelBar();
+  };
+  $$('#selStyleRow .chip').forEach(c=>c.onclick=()=>{
+    const v=c.dataset.k==='weight'?+c.dataset.v:c.dataset.v;
+    applySelStyle(c.dataset.k,v);
+  });
+}
+$('#selDel').onclick=()=>{
+  if(!S.sel.length)return;
+  const n=S.sel.length;
+  S.sel.slice().sort((a,b)=>b-a).forEach(k=>pages[pi].ops.splice(k,1));
+  pages[pi].redo=[];clearSel();rebuild();render();toast('已删除 '+n+' 项');
+};
+$('#selCancel').onclick=()=>{clearSel();};
+
+/* ---------- 板擦外观（内联 SVG）/ 橡皮两档 ---------- */
+/* 竖放白色圆角矩形 + 中间两条灰竖线；不倾斜、无把手、无蓝色。
+   右下装饰 / 鼠标 / 触屏跟随共用内联 <svg>，擦除区域就是这块白面（见 eraseStamp）。
+   不再依赖任何图片资源：之前编进背景图、后来用 CSS 伪元素的写法，
+   在部分预览环境里仍可能整体不显示，现直接把 SVG 写进 HTML DOM。
+   鼠标指针保持系统十字（不替换成板擦图片）。板擦跟随图默认隐藏，
+   鼠标 / 触屏 / 笔进入板面才显示（见 setTool / ghostAt）。
+   底部工具栏按钮图标仍是统一线性描边，与板擦图两套，互不混用。 */
+/* 板擦外观 = HTML 里的内联 <svg>（见 .eraserFace），这里不生成任何图片。
+   ER_* 仍用于：跟随图居中偏移、擦除区域 eraseStamp 的圆角矩形尺寸。 */
+$$('#eraserBar .eb').forEach(b=>b.onclick=()=>{
+  const m=b.dataset.m;
+  S.eraseMode=m;
+  $$('#eraserBar .eb').forEach(x=>x.classList.toggle('on',x===b));
+  toast(m==='point'?'点擦：按住拖过笔迹即可擦净':'圈擦：拖出一个闭合圈，松手擦掉圈内全部笔迹');
+});
+/* 板擦跟随：rAF 插值，比逐事件瞬移顺滑得多。
+   默认隐藏（见 #eraserGhost 的 display:none）；鼠标 / 触屏 / 笔进入板面才显示。
+   系统光标始终是 crosshair —— 不把指针本身换成板擦图。
+   只在橡皮模式运行，切走即停、切回来仍先保持隐藏。 */
+const ghost={x:0,y:0,tx:0,ty:0,raf:0,on:false};
+function hideGhost(){
+  ghost.on=false;
+  if(ghost.raf){cancelAnimationFrame(ghost.raf);ghost.raf=0;}
+  $('#eraserGhost').style.display='none';
+}
+function ghostMove(){
+  ghost.raf=0;
+  if(!ghost.on||S.tool!=='eraser')return;
+  const dx=ghost.tx-ghost.x,dy=ghost.ty-ghost.y;
+  ghost.x+=dx*.4;ghost.y+=dy*.4;
+  const g=$('#eraserGhost');
+  // 热点居中对齐擦除面中心；不再倾斜，避免图片朝向和擦除区域错开
+  g.style.transform='translate3d('+(ghost.x-ER_W/2)+'px,'+(ghost.y-ER_H/2)+'px,0)';
+  if(Math.abs(dx)>.4||Math.abs(dy)>.4)ghost.raf=requestAnimationFrame(ghostMove);
+}
+function ghostAt(x,y){
+  if(S.tool!=='eraser')return;
+  const g=$('#eraserGhost');
+  if(!ghost.on){ghost.on=true;ghost.x=x;ghost.y=y;g.style.display='block';}
+  ghost.tx=x;ghost.ty=y;
+  if(!ghost.raf)ghost.raf=requestAnimationFrame(ghostMove);
+}
+/* 默认隐藏：只有指针落在 #ink 板面上（move 或 down）才显示板擦。
+   点底部工具栏切换工具、鼠标停在工具栏/面板上，都保持隐藏 ——
+   这正是「触控逻辑默认隐藏」的本意，切换按钮不该把板擦弹出来。
+   系统光标仍是十字；鼠标抬手不收起（橡皮还拿在手上），触屏抬手收起。 */
+document.addEventListener('pointermove',e=>{
+  if(e.target!==ink){ if(e.pointerType==='mouse')hideGhost(); return; }
+  ghostAt(e.clientX,e.clientY);
+});
+ink.addEventListener('pointerdown',e=>ghostAt(e.clientX,e.clientY));
+document.addEventListener('pointerup',e=>{
+  if(e.pointerType!=='mouse')hideGhost();
+});
+ink.addEventListener('pointerleave',e=>{
+  if(e.pointerType==='mouse')hideGhost();
+});
+
+/* ---------- 面板 ---------- */
+function closePanels(){ $$('.panel').forEach(p=>p.classList.remove('on')); $$('#btnMenu,#btnMore,#btnStyle').forEach(b=>b.classList.remove('on')); }
+function togglePanel(sel){
+  const p=$(sel), was=p.classList.contains('on');
+  closePanels(); if(!was){p.classList.add('on');staggerPanel(p);}
+  $('#btnMenu').classList.toggle('on',sel==='#menuPanel'&&!was);
+  $('#btnMore').classList.toggle('on',sel==='#morePanel'&&!was);
+  $('#btnStyle').classList.toggle('on',sel==='#stylePanel'&&!was);
+}
+function tailTo(panel,btn){
+  const a=panel.getBoundingClientRect(),b=btn.getBoundingClientRect();
+  const x=Math.max(14,Math.min(a.width-14,b.left+b.width/2-a.left));
+  panel.style.setProperty('--tail',x+'px');
+}
+document.addEventListener('pointerdown',e=>{
+  if(!e.target.closest('.panel')&&!e.target.closest('.dock')&&!e.target.closest('#peek')&&!e.target.closest('#selBar')&&!e.target.closest('#helpPanel')){
+    if(!e.target.closest('#timer')&&!e.target.closest('#tmScreen')) closePanels();
+  }
+});
+
+/* ---------- 工具栏 ---------- */
+$$('#mainDock [data-tool]').forEach(b=>b.onclick=()=>{
+  setTool(b.dataset.tool==='pen'?'chalk':b.dataset.tool);
+  if(b.dataset.tool==='pen'){togglePanel('#penPanel');tailTo($('#penPanel'),b);}
+  else closePanels();
+});
+function setTool(t){
+  S.tool=t;
+  const penLike=['laser','spray','neon','dash','chalk','pen','marker','brush','flat'];
+  const keepSel=(t==='select'||penLike.includes(t))&&S.sel.length;
+  if(!keepSel)clearSel();
+  else {S.marquee=null;$('#selBar').classList.remove('on');}
+  // 切到笔时保留选中（方便接着点色板换色），但收起操作条，
+  // 避免它挡住板面导致下一次框选起不了手
+  $$('#mainDock [data-tool]').forEach(b=>b.classList.toggle('on',
+    b.dataset.tool===t||(penLike.includes(t)&&b.dataset.tool==='pen')));
+  // 鼠标指针不替换成板擦图片：橡皮也用普通十字，不再「变成橡皮擦」
+  ink.style.cursor = (t==='select'?'default':(t==='text'?'text':'crosshair'));
+  $('#eraserBar').classList.toggle('on',t==='eraser');
+  document.body.classList.toggle('erasing',t==='eraser');
+  hideGhost();   // 切换工具一律先收起，恢复「默认隐藏」；进入板面才重新显示
+  if(t==='select')toast('选择：点对象选中并拖动；空白处拖出蓝框可框选多个');
+  if(t==='eraser')toast('橡皮擦：点擦拖过即净；圈擦拖一圈擦整片');
+  if(t==='shape'){$('#shapeBar').classList.add('on');tailTo($('#shapeBar'),$('#btnMore'));}
+  else $('#shapeBar').classList.remove('on');
+  render();
+}
+$('#btnMore').onclick=e=>{togglePanel('#morePanel');tailTo($('#morePanel'),e.currentTarget);};
+$('#btnStyle').onclick=openStylePanel;
+$('#btnMenu').onclick=()=>togglePanel('#menuPanel');
+$('#btnMin').onclick=()=>{$('.dock').classList.add('hide');$$('.dock').forEach(d=>d.classList.add('hide'));$('#peek').classList.add('on');closePanels();};
+$('#peek').onclick=()=>{$$('.dock').forEach(d=>d.classList.remove('hide'));$('#peek').classList.remove('on');};
+$('#btnCloud').onclick=()=>toast('云课件 · 本地演示版未连接希沃账号');
+/* 最小化后点左侧小箭头即可恢复工具栏 */
+
+/* ---------- 笔属性 ---------- */
+function buildPenPanel(){
+  const sw=$('#swatches');
+  PRESETS.forEach(hex=>{
+    const b=document.createElement('button');b.className='sw'+(hex===S.color?' on':'');
+    b.style.background=hex;b.title=hex;b.dataset.hex=hex;
+    b.onclick=()=>setColor(hex);sw.appendChild(b);
+  });
+  // 希沃原版 8 色 + 自定义取色
+  const ci=document.createElement('input');ci.type='color';ci.value=S.color;ci.title='自定义颜色';
+  ci.oninput=e=>setColor(e.target.value);sw.appendChild(ci);
+}
+function setColor(hex){ applySelColor(hex); }
+$('#btnShapeClose').onclick=()=>{setTool('chalk');};
+function buildShapeBar(){
+  const box=$('#shapeList');box.innerHTML='';
+  SHAPES.forEach(o=>{
+    const b=document.createElement('button');b.className='pitem'+(S.shape===o.k?' on':'');
+    b.innerHTML='<svg class="ic"><use href="#'+o.i+'"/></svg><span>'+o.n+'</span>';
+    b.onclick=()=>{S.shape=o.k;setTool('shape');buildShapeBar();};
+    box.appendChild(b);
+  });
+}
+
+/* ---------- 更多工具 ---------- */
+const MORE = [
+  {k:'shapes',n:'形状',i:'i-shapes'},{k:'text',n:'文本',i:'i-text'},
+  {k:'spot',n:'聚光灯',i:'i-spot'},{k:'timer',n:'计时',i:'i-timer'}
+];
+function buildMore(){
+  const box=$('#moreGrid');box.innerHTML='';
+  MORE.forEach(o=>{
+    const b=document.createElement('button');b.className='gitem';
+    b.innerHTML='<svg class="ic"><use href="#'+o.i+'"/></svg><span>'+o.n+'</span>';
+    b.onclick=()=>moreAction(o.k);box.appendChild(b);
+  });
+}
+function moreAction(k){
+  closePanels();
+  switch(k){
+    case 'shapes': setTool('shape'); toast('形状：在板面上拖拽绘制'); break;
+    case 'text': setTool('text'); toast('文本：点击板面开始输入'); break;
+    case 'spot': S.spotOn=!S.spotOn;updateSpot();toast(S.spotOn?'聚光灯已开启 · 拖动可移动光圈':'聚光灯已关闭');break;
+    case 'timer': $('#timer').classList.toggle('on');break;
+  }
+}
+ink.addEventListener('wheel',e=>{
+  if(!S.spotOn)return;
+  e.preventDefault();
+  S.spotR=Math.max(80,Math.min(520,S.spotR+(e.deltaY>0?-22:22)));
+  updateSpot();
+},{passive:false});
+function updateSpot(){
+  const s=$('#spot');s.classList.toggle('on',S.spotOn);
+  s.style.setProperty('--r',S.spotR+'px');
+  s.style.setProperty('--x',(S.spotX*100)+'%');
+  s.style.setProperty('--y',(S.spotY*100)+'%');
+}
+/* ---------- 帮助 ---------- */
+$('#helpClose').onclick=closePanels;
+$('#mHelp').onclick=()=>togglePanel('#helpPanel');
+
+/* ---------- 菜单动作 ---------- */
+function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds());}
+function compose(filter){
+  const base=document.createElement('canvas');base.width=bg.width;base.height=bg.height;
+  const b=base.getContext('2d');b.drawImage(bg,0,0);b.drawImage(committed,0,0);
+  if(!filter||filter==='none')return base;
+  const out=document.createElement('canvas');out.width=base.width;out.height=base.height;
+  const o=out.getContext('2d');try{o.filter=filter;}catch(err){}o.drawImage(base,0,0);return out;
+}
+function download(canvas,name){
+  canvas.toBlob(blob=>{
+    if(!blob){toast('导出失败，请换浏览器重试');return;}
+    const u=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(u),3000);
+  },'image/png');
+}
+function exportPage(){
+  flushActive();
+  download(compose(S.filter),'希沃白板_第'+(pi+1)+'页_'+stamp()+'.png');
+  toast('已保存当前页 PNG');
+}
+$('#mSave').onclick=()=>{closePanels();exportPage();};
+$('#mNew').onclick=()=>{
+  closePanels();
+  if(confirm('新建课件将清空全部页面，确定吗？')){pages=[{ops:[],redo:[]}];pi=0;clearSel();rebuild();render();toast('已新建空白课件');}
+};
+$('#mBack').onclick=()=>{closePanels();toast('本地演示版无备课界面，板书已保留');};
+$('#mImport').onclick=()=>{$('#fileInput').click();closePanels();};
+$('#fileInput').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const img=new Image();img.onload=()=>{
+    const max=Math.min(W*.7,H*.7),sc=Math.min(max/img.width,max/img.height,1);
+    const iw=img.width*sc,ih=img.height*sc;
+    commit({kind:'image',tool:'image',img,ix:(W-iw)/2,iy:(H-ih)/2,iw,ih,color:S.color,alpha:1});
+    toast('图片已插入，可用「选择」拖动');
+  };
+  img.src=URL.createObjectURL(f);e.target.value='';
+};
+
+/* ---------- 计时：希沃式倒计时 / 计时器 ---------- */
+/* 用墙钟时间戳做基准：切到后台 / 锁屏再回来，时间不会「少走」，
+   也不再靠每帧 dt 累加产生浮点漂移 */
+let tmMode='down', tmSet=300, tmLeft=300, tmUp=0, tmRun=false, tmRaf=0,
+    tmEndAt=0, tmWallStart=0, tmDone=false, tmFullOn=false;
+const TM_STEPS=[600,60,10,1];   // 分十 / 分个 / 秒十 / 秒个 各自的 ± 步长（秒）
+function tmClamp(v){return Math.max(1,Math.min(5999,Math.round(v)));}
+function tm2(v){return String(v).padStart(2,'0');}
+function tmFmt(sec){
+  const s=Math.max(0,Math.ceil(sec));
+  return tm2(Math.floor(s/60))+':'+tm2(s%60);
+}
+function tmFmtUp(sec){
+  const s=Math.floor(sec);
+  return tm2(Math.floor(s/3600))+':'+tm2(Math.floor(s/60)%60)+':'+tm2(s%60);
+}
+function tmDial(s){
+  s=(s===undefined?tmSet:s);
+  const m=Math.floor(s/60),q=s%60;
+  const d=[Math.floor(m/10),m%10,Math.floor(q/10),q%10];
+  $$('#timer .tbox').forEach(b=>b.textContent=d[+b.dataset.d]);
+}
+/* 进度条比例在 tmShow 内计算并按差值写入，不再单独跑一遍 DOM 查询 */
+let tmLastSig='', tmLastDial=-1;
+/* DOM 写入去重：运行中原先每帧写 3 处文本 + 4 次 classList.toggle，
+   3 秒实测 558 + 728 次；现在只有值真正变化时才写 */
+const tmDom={main:null,warn:null,done:null,status:null,flow:-1};
+function tmShow(){
+  const main=tmMode==='down'?tmFmt(tmLeft):tmFmtUp(tmUp);
+  if(main!==tmDom.main){
+    tmDom.main=main;
+    $('#tmClock').textContent=main;
+    $('#tmScreenT').textContent=main;
+  }
+  const warn=tmMode==='down'&&tmRun&&!tmDone&&tmLeft>0&&tmLeft<=10;
+  if(warn!==tmDom.warn){
+    tmDom.warn=warn;
+    $('#tmScreen').classList.toggle('warn',warn);
+    $('#timer').classList.toggle('warn',warn);
+  }
+  if(tmDone!==tmDom.done){
+    tmDom.done=tmDone;
+    $('#tmScreen').classList.toggle('done',tmDone);
+    $('#timer').classList.toggle('done',tmDone);
+  }
+  const status=tmDone?'时间到！':'';
+  if(status!==tmDom.status){tmDom.status=status;$('#tmStatus').textContent=status;}
+  // 倒计时不全屏时拨盘实时跟着剩余时间走
+  if(tmMode==='down'){
+    const live=tmRun||tmDone||tmLeft<tmSet-.001;
+    const dialSig=Math.ceil(live?tmLeft:tmSet);
+    if(dialSig!==tmLastDial){tmLastDial=dialSig;tmDial(dialSig);}
+  } else tmLastDial=-1;
+  // 进度条只在比例真的变了才写 width（暂停 / 静止时 0 次写入）
+  const ratio=tmMode==='down'?(tmSet>0?tmLeft/tmSet:0):((tmUp%60)/60);
+  if(Math.abs(ratio-tmDom.flow)>0.00002){
+    tmDom.flow=ratio;
+    const f=$('#tmFill');if(f)f.style.width=(Math.max(0,Math.min(1,ratio))*100).toFixed(2)+'%';
+  }
+  // 整秒变化时才脉冲，避免每帧重播动画
+  const sig=tmMode+main;
+  if(sig!==tmLastSig){
+    tmLastSig=sig;
+    const boxes=$$('#timer .tbox');
+    boxes.forEach(b=>b.classList.remove('tick'));
+    if(boxes.length)void boxes[0].offsetWidth;
+    boxes.forEach(b=>b.classList.add('tick'));
+    const beat=$('#tmBeat');
+    if(beat){beat.classList.remove('beat');void beat.offsetWidth;beat.classList.add('beat');}
+  }
+}
+function tmStop(){tmRun=false;cancelAnimationFrame(tmRaf);tmRaf=0;$('#tmToggle').classList.remove('pause');tmShow();}
+function tmTick(){
+  if(!tmRun)return;
+  const now=Date.now();
+  if(tmMode==='down'){
+    tmLeft=Math.max(0,(tmEndAt-now)/1000);
+    if(tmLeft<=0){tmLeft=0;tmDone=true;tmStop();tmBeep();}
+  } else tmUp=Math.max(0,(now-tmWallStart)/1000);
+  tmShow();
+  if(tmRun)tmRaf=requestAnimationFrame(tmTick);
+}
+function tmStart(){
+  if(tmDone)tmReset();
+  tmRun=true;
+  const now=Date.now();
+  tmEndAt=now+tmLeft*1000;        // 倒计时：绝对结束时刻
+  tmWallStart=now-tmUp*1000;      // 正计时：绝对起始时刻
+  $('#timer').classList.add('running');   // 按键向外飞出，只剩重置
+  $('#tmToggle').classList.add('pause');
+  tmRaf=requestAnimationFrame(tmTick);
+}
+function tmReset(){
+  tmStop();
+  $('#timer').classList.remove('running');  // 点重置，按键飞回来
+  tmDone=false;tmLeft=tmSet;tmUp=0;tmDial();
+  tmShow();
+}
+function tmBeep(){
+  try{
+    const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+    const a=new C();
+    [0,.3,.6].forEach((t,i)=>{
+      const o=a.createOscillator(),g=a.createGain();
+      o.type='sine';o.frequency.value=i===2?880:660;
+      g.gain.setValueAtTime(.0001,a.currentTime+t);
+      g.gain.linearRampToValueAtTime(.2,a.currentTime+t+.02);
+      g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+t+.24);
+      o.connect(g);g.connect(a.destination);
+      o.start(a.currentTime+t);o.stop(a.currentTime+t+.26);
+    });
+    setTimeout(()=>{try{a.close();}catch(err){}},1600);
+  }catch(err){}
+}
+function tmSetMode(m){
+  tmMode=m;tmStop();$('#timer').classList.remove('running');
+  tmDone=false;tmLeft=tmSet;tmUp=0;
+  $('#timer').classList.toggle('up',m==='up');
+  $('#tmTabDown').classList.toggle('on',m==='down');
+  $('#tmTabUp').classList.toggle('on',m==='up');
+  tmDial();tmShow();
+/* 启动保险：没点任何按钮时，页面上不存在任何特效面板 / 特效笔迹 */
+closePanels();
+setSpTab('color');
+S.fx=0;
+}
+$('#tmTabDown').onclick=()=>tmSetMode('down');
+$('#tmTabUp').onclick=()=>tmSetMode('up');
+$$('#timer .tstep').forEach(b=>b.onclick=()=>{
+  const step=TM_STEPS[+b.dataset.i]*(b.classList.contains('minus')?-1:1);
+  tmSet=tmClamp(tmSet+step);
+  tmReset();                     // 改时长即回到新设定值，避免运行中数字乱跳
+});
+$('#tmToggle').onclick=()=>{tmRun?tmStop():tmStart();};
+$('#tmReset').onclick=tmReset;
+function tmExitFull(){tmFullOn=false;$('#tmScreen').classList.remove('on');$('#timer').classList.remove('fsHidden');}
+function tmGoFull(){
+  tmFullOn=true;tmShow();$('#tmScreen').classList.add('on');$('#timer').classList.add('fsHidden');
+  // 全屏界面按希沃习惯只留数字：连之前操作残留的 toast 一并清掉
+  const tt=$('#toast');tt.textContent='';tt.classList.remove('on');clearTimeout(tt._t);
+}
+$('#tmFull').onclick=tmGoFull;   // 运行中此键保留，随时可全屏
+$('#tmScreen').onclick=()=>tmExitFull();   // 全屏界面不放任何文字按钮，点任意处退出
+function tmClose(){
+  tmStop();tmExitFull();
+  $('#timer').classList.remove('running');
+  $('#timer').classList.remove('on');
+}
+$('#tmClose').onclick=tmClose;
+$('#timerClose').onclick=tmClose;
+// 标题栏拖动
+(function(){
+  const tm=$('#timer'),h=$('#timerHandle');
+  let tid=null,ox=0,oy=0;
+  h.addEventListener('pointerdown',e=>{
+    if(e.target.id==='timerClose')return;
+    e.preventDefault();tid=e.pointerId;try{h.setPointerCapture(tid);}catch(err){}
+    const r=tm.getBoundingClientRect();
+    tm.style.transform='none';tm.style.right='auto';
+    tm.style.left=r.left+'px';tm.style.top=r.top+'px';
+    ox=e.clientX-r.left;oy=e.clientY-r.top;
+  });
+  h.addEventListener('pointermove',e=>{
+    if(e.pointerId!==tid)return;e.preventDefault();
+    const w=tm.offsetWidth||380,ht=tm.offsetHeight||340;
+    tm.style.left=Math.max(0,Math.min(window.innerWidth-w,e.clientX-ox))+'px';
+    tm.style.top=Math.max(0,Math.min(window.innerHeight-ht,e.clientY-oy))+'px';
+  });
+  const end=e=>{if(e.pointerId===tid)tid=null;};
+  h.addEventListener('pointerup',end);h.addEventListener('pointercancel',end);
+})();
+tmDial();tmShow();
+
+/* ---------- 键盘 ---------- */
+document.addEventListener('keydown',e=>{
+  if(document.activeElement===$('#textInput'))return;
+  const k=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
+  if(ctrl&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();}
+  else if(ctrl&&k==='y'){e.preventDefault();redo();}
+  else if(ctrl&&k==='n'){e.preventDefault();$('#mNew').click();}
+  else if(k==='delete'||k==='backspace'){
+    if(S.sel.length){
+      e.preventDefault();
+      const n=S.sel.length;
+      S.sel.slice().sort((a,b)=>b-a).forEach(k=>pages[pi].ops.splice(k,1));
+      pages[pi].redo=[];clearSel();rebuild();render();toast('已删除 '+n+' 项');
+    }
+  } else if(k==='escape'){if(tmFullOn){tmExitFull();return;}closePanels();clearSel();}
+  else if(k==='arrowleft')goto(pi-1);
+  else if(k==='arrowright')goto(pi+1);
+});
+
+/* ---------- Windows 原生触控 / 触控笔适配 ---------- */
+// 长按右键菜单、拖拽选中、浏览器手势都会打断触控书写，统一禁用
+document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('dragstart',e=>e.preventDefault());
+document.addEventListener('gesturestart',e=>e.preventDefault());
+document.addEventListener('gesturechange',e=>e.preventDefault());
+document.addEventListener('selectstart',e=>{
+  const t=e.target;
+  if(document.activeElement!==$('#textInput')&&!(t&&t.closest&&t.closest('#textInput')))e.preventDefault();
+});
+// 触控笔压感 -> 笔宽倍率；鼠标 / 手指保持恒定粗细
+function pRatio(ev,pt){
+  const t=ev.pointerType||pt;
+  if(t==='pen'&&ev.pressure>0&&ev.pressure<=1)
+    return Math.max(.35,Math.min(1.3,.35+ev.pressure*.95));
+  return 1;
+}
+
+/* ---------- 启动 ---------- */
+buildPenPanel();buildShapeBar();buildMore();
+new ResizeObserver(()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(resize);}).observe(paper);
+window.addEventListener('resize',resize);
+$$('#selBar .fxtab').forEach(b=>b.onclick=()=>setFxTab(b.dataset.tab));
+$('#selStyleBtn').onclick=()=>toggleFxMain();
+$$('#fxFillRow .fchip,#spFillRow .fchip').forEach(b=>b.onclick=()=>applyFill(+b.dataset.fill));
+$$('#fxGlowBtn,#spGlowBtn').forEach(b=>b.onclick=toggleGlow);
+$$('#stylePanel .sptab').forEach(b=>b.onclick=()=>setSpTab(b.dataset.tab));
+$('#styleClose').onclick=closePanels;
+$$('.tbtn').forEach(b=>{if(b.title&&!b.getAttribute('aria-label'))b.setAttribute('aria-label',b.title);});
+resize();render();
+})();
+</script>
+</body>
+</html>
